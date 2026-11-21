@@ -1,14 +1,77 @@
 # DUODEAL — Better Deals. Mutual Value.
 
-React / Express / tRPC / Drizzle starter, adapted from the Sandbox web-db-user template.
+DUODEAL is a responsive, database-backed commercial marketplace MVP. It demonstrates buyer requests, seller offers, GroupBuy demand aggregation, quotations, and an auditable negotiation thread for authenticated users. The initial commercial context is a KwaZulu-Natal pilot in South Africa, with country and currency fields designed for future markets.
 
-- `pnpm dev`: development server; honors `PORT` (default 3000).
-- `pnpm build` / `pnpm start`: build and serve `dist/index.js` and `dist/public/`.
-- `pnpm db:migrate`: apply checked-in migrations. `pnpm db:push`: generate and apply new schema changes.
-- `pnpm check` / `pnpm test`: types and application tests.
+> **Prototype and transaction notice:** DUODEAL is not a payment service or a verified-supplier directory. Business profiles remain “Pending review”; listings and supplier claims are not independently verified. Accepting a proposal records an explicit decision in this prototype, but no payment is taken, no customer funds are held, and shipping, tax, customs, refunds, or fulfilment are not connected. Confirm transaction and legal terms separately before relying on them.
 
-Start with the Webdev skill's default-template guide. Platform login, storage, payments and service contracts live in its shared references; read the relevant capability before extending its helper.
+## Built product flows
 
-`server/_core/publicConfig.ts` exposes only named public runtime values. Private keys stay server-side. The platform serves managed `/manus-storage/` assets; the application does not register a second proxy.
+- **Accounts:** Manus OAuth and the starter’s server-validated application session. Users can browse public marketplace content while logged out; creating and managing private business activity requires sign-in.
+- **Marketplace:** Search and filter published offers by category. Seller offers include description, price/currency, stock, minimum order, country/city, and delivery terms. A marketplace enquiry starts a buyer-led request seeded from the selected offer.
+- **Deal requests:** Authenticated buyers publish requirements, quantity, location, delivery needs, optional target and maximum unit prices, required date, and permission to aggregate demand. Public supplier briefs do not disclose the buyer’s target or maximum price.
+- **Merchant Hub:** An authenticated seller can submit a business profile and publish offers. The status begins as “Pending review” and is never promoted to verified by the application.
+- **GroupBuy:** Authenticated users create a group, express non-binding interest, or explicitly commit a quantity. Progress counts committed units separately from expressions of interest. The platform does not accept funds.
+- **Quotations and negotiation:** Suppliers can quote against open requests. Only the request’s buyer may accept or reject a quotation. Messages, counteroffers, AI suggestions, and decisions are timestamped in the negotiation timeline. Counterparty reads are role-filtered; private buyer price limits are not returned to suppliers.
+- **DealMaker:** When the managed AI service is available, an authenticated participant may request a short, non-binding language draft. It is saved as a clearly labelled suggestion and cannot send or accept an offer. If the service is unavailable, manual negotiation remains usable.
+- **My Deals:** A signed-in user sees their requests, offers, and quotations, with participant-specific negotiation access.
 
-Platform configuration is readable and editable through `webdev.config`. Default settings are initial values, not enforced constraints. The agent may modify the files, commands and configuration or follow the flexible guide for another stack.
+## Stack and structure
+
+The app uses React 19, TypeScript, Vite, Tailwind CSS, Express, tRPC, Drizzle ORM, and the project’s managed MySQL database.
+
+| Path | Responsibility |
+| --- | --- |
+| `client/src/pages/Home.tsx` | Responsive DUODEAL workspace and product flows |
+| `client/src/index.css` | Brand tokens, responsive layouts, and form styling |
+| `client/src/_core/hooks/useAuth.ts` | Starter auth hook; validated identity state and logout |
+| `client/src/const.ts` | Starter Manus OAuth login navigation |
+| `server/routers.ts` | Root tRPC router, system and auth routes |
+| `server/dealRouter.ts` | Marketplace, requests, merchant profiles, groups, quotations, and negotiation procedures |
+| `server/db.ts` | Shared MySQL connection and user persistence helpers |
+| `drizzle/schema.ts` | User and DUODEAL domain table definitions |
+| `drizzle/0001_duodeal_marketplace.sql` | Additive marketplace-table migration |
+| `client/public/manus-routes.json` | Actual website route manifest |
+| `plan.md` / `TODO.md` | Approved product direction and implementation criteria |
+
+The marketplace tables are `merchant_profiles`, `listings`, `deal_requests`, `group_buys`, `group_buy_members`, `quotations`, and `negotiation_events`. User-owned data is keyed to the session user ID; quotations and messages are checked against the buyer/seller participants. Buyer maximum pricing is retained for the buyer’s private request but omitted from supplier-facing discovery and quotation responses.
+
+## Running and migrations
+
+Dependencies are pinned in `package.json` and `pnpm-lock.yaml`. From the project directory:
+
+```sh
+pnpm install --frozen-lockfile
+pnpm check
+pnpm build
+pnpm dev
+```
+
+The managed preview uses the declared web command on port `3000`. Express serves `/api/health` and the Vite client. Database-backed procedures require the project’s managed database.
+
+Apply checked-in schema changes with:
+
+```sh
+pnpm db:migrate
+```
+
+Development and the published app share the managed database. Do not use it for destructive experiments or seed test accounts. The checked-in migration adds new tables and does not replace or drop the existing OAuth users table.
+
+## Authentication and authorization
+
+Manus OAuth is the application sign-in provider. Protected procedures derive their actor from the validated `ctx.user`; they do not accept a user ID supplied by the browser. Marketplace offers and supplier-safe request briefs are public reads. Personal deals, profile creation, offer/request creation, joining a group, sending quotations/messages, AI suggestions, and acceptance decisions require sign-in. The request’s buyer is the only participant who can accept or reject a quotation.
+
+Before production use, add formal organization membership and delegated purchasing permissions, administrator review tools, MFA policy for privileged roles, privacy/consent workflows, secure verification-document storage, audit retention controls, rate limits, abuse prevention, backups, and formal security testing.
+
+## AI and authority limits
+
+The DealMaker endpoint uses the project-scoped Manus API service (`MANUS_API_URL` and `MANUS_API_KEY`) on the server only. Credentials are not included in browser code. An AI output is a text draft, not an offer, counteroffer, or transaction acceptance; a participant must manually send it. The current MVP does not execute automatic acceptance and does not fully implement participant-defined minimum/maximum/counteroffer authority policies. That authority workflow, evaluation, abuse controls, and legal review are required before autonomous negotiation is considered.
+
+## Not connected in this MVP
+
+Payment-provider checkout, payment confirmation, commissions/settlement/refunds, real merchant identity verification, document uploads, logistics and tracking, tax/customs/Incoterms, multi-language localization, exchange-rate feeds, analytics/reporting, inventory/accounting integrations, human deal-desk assignments, admin investigations, and country activation are not live services. No escrow or customer-funds custody is provided.
+
+The roadmap is to add human review and compliance controls; connect an authorized payment provider without holding customer funds; complete participant-controlled negotiation limits and administration; and activate new countries only after commercial evidence on demand, suppliers, payment, logistics, regulation, and language readiness.
+
+## Product design
+
+The interface uses an editorial trade-journal visual language: deep forest ink, warm paper, a leaf-green mutual-value accent, Manrope interface type, and Newsreader display headings. Desktop uses a workspace rail and asymmetric overview; mobile uses a compact bottom navigation. Reduced-motion preferences are respected.

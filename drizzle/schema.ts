@@ -1,17 +1,16 @@
-import { int, mysqlEnum, mysqlTable, text, timestamp, varchar } from "drizzle-orm/mysql-core";
+import {
+  decimal,
+  int,
+  mysqlEnum,
+  mysqlTable,
+  text,
+  timestamp,
+  uniqueIndex,
+  varchar,
+} from "drizzle-orm/mysql-core";
 
-/**
- * Core user table backing auth flow.
- * Extend this file with additional tables as your product grows.
- * Columns use camelCase to match both database fields and generated types.
- */
 export const users = mysqlTable("users", {
-  /**
-   * Surrogate primary key. Auto-incremented numeric value managed by the database.
-   * Use this for relations between tables.
-   */
   id: int("id").autoincrement().primaryKey(),
-  /** Manus OAuth identifier (openId) returned from the OAuth callback. Unique per user. */
   openId: varchar("openId", { length: 64 }).notNull().unique(),
   name: text("name"),
   email: varchar("email", { length: 320 }),
@@ -22,7 +21,109 @@ export const users = mysqlTable("users", {
   lastSignedIn: timestamp("lastSignedIn").defaultNow().notNull(),
 });
 
+export const merchantProfiles = mysqlTable("merchant_profiles", {
+  id: int("id").autoincrement().primaryKey(),
+  ownerUserId: int("owner_user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  businessName: varchar("business_name", { length: 180 }).notNull(),
+  businessType: varchar("business_type", { length: 80 }).notNull(),
+  countryCode: varchar("country_code", { length: 2 }).notNull().default("ZA"),
+  city: varchar("city", { length: 120 }).notNull(),
+  verificationStatus: mysqlEnum("verification_status", ["pending", "approved", "rejected"]).notNull().default("pending"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().onUpdateNow().notNull(),
+}, (table) => [uniqueIndex("merchant_profiles_owner_unique").on(table.ownerUserId)]);
+
+export const listings = mysqlTable("listings", {
+  id: int("id").autoincrement().primaryKey(),
+  sellerUserId: int("seller_user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  merchantProfileId: int("merchant_profile_id").references(() => merchantProfiles.id, { onDelete: "set null" }),
+  title: varchar("title", { length: 180 }).notNull(),
+  description: text("description").notNull(),
+  category: varchar("category", { length: 80 }).notNull(),
+  price: decimal("price", { precision: 12, scale: 2 }).notNull(),
+  currency: varchar("currency", { length: 3 }).notNull().default("ZAR"),
+  quantityAvailable: int("quantity_available").notNull(),
+  minimumOrder: int("minimum_order").notNull().default(1),
+  countryCode: varchar("country_code", { length: 2 }).notNull().default("ZA"),
+  city: varchar("city", { length: 120 }).notNull(),
+  deliveryTerms: text("delivery_terms"),
+  expiresAt: timestamp("expires_at"),
+  status: mysqlEnum("status", ["draft", "published", "closed"]).notNull().default("published"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().onUpdateNow().notNull(),
+});
+
+export const dealRequests = mysqlTable("deal_requests", {
+  id: int("id").autoincrement().primaryKey(),
+  buyerUserId: int("buyer_user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  title: varchar("title", { length: 180 }).notNull(),
+  description: text("description").notNull(),
+  category: varchar("category", { length: 80 }).notNull(),
+  quantity: int("quantity").notNull(),
+  targetPrice: decimal("target_price", { precision: 12, scale: 2 }),
+  maximumPrice: decimal("maximum_price", { precision: 12, scale: 2 }),
+  currency: varchar("currency", { length: 3 }).notNull().default("ZAR"),
+  countryCode: varchar("country_code", { length: 2 }).notNull().default("ZA"),
+  city: varchar("city", { length: 120 }).notNull(),
+  deliveryRequirements: text("delivery_requirements"),
+  requiredBy: timestamp("required_by"),
+  allowsGroupPurchase: int("allows_group_purchase").notNull().default(0),
+  status: mysqlEnum("status", ["open", "in_negotiation", "fulfilled", "closed"]).notNull().default("open"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().onUpdateNow().notNull(),
+});
+
+export const groupBuys = mysqlTable("group_buys", {
+  id: int("id").autoincrement().primaryKey(),
+  creatorUserId: int("creator_user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  listingId: int("listing_id").references(() => listings.id, { onDelete: "set null" }),
+  title: varchar("title", { length: 180 }).notNull(),
+  description: text("description").notNull(),
+  category: varchar("category", { length: 80 }).notNull(),
+  targetQuantity: int("target_quantity").notNull(),
+  currentQuantity: int("current_quantity").notNull().default(0),
+  unitPrice: decimal("unit_price", { precision: 12, scale: 2 }).notNull(),
+  targetUnitPrice: decimal("target_unit_price", { precision: 12, scale: 2 }),
+  currency: varchar("currency", { length: 3 }).notNull().default("ZAR"),
+  countryCode: varchar("country_code", { length: 2 }).notNull().default("ZA"),
+  city: varchar("city", { length: 120 }).notNull(),
+  commitmentDeadline: timestamp("commitment_deadline").notNull(),
+  status: mysqlEnum("status", ["open", "target_reached", "closed"]).notNull().default("open"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+export const groupBuyMembers = mysqlTable("group_buy_members", {
+  id: int("id").autoincrement().primaryKey(),
+  groupBuyId: int("group_buy_id").notNull().references(() => groupBuys.id, { onDelete: "cascade" }),
+  userId: int("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  quantity: int("quantity").notNull(),
+  participation: mysqlEnum("participation", ["interest", "committed", "withdrawn"]).notNull().default("interest"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (table) => [uniqueIndex("group_buy_members_group_user_unique").on(table.groupBuyId, table.userId)]);
+
+export const quotations = mysqlTable("quotations", {
+  id: int("id").autoincrement().primaryKey(),
+  dealRequestId: int("deal_request_id").notNull().references(() => dealRequests.id, { onDelete: "cascade" }),
+  sellerUserId: int("seller_user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  unitPrice: decimal("unit_price", { precision: 12, scale: 2 }).notNull(),
+  currency: varchar("currency", { length: 3 }).notNull().default("ZAR"),
+  quantity: int("quantity").notNull(),
+  deliveryDays: int("delivery_days"),
+  terms: text("terms").notNull(),
+  status: mysqlEnum("status", ["pending", "countered", "accepted", "rejected", "withdrawn"]).notNull().default("pending"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().onUpdateNow().notNull(),
+});
+
+export const negotiationEvents = mysqlTable("negotiation_events", {
+  id: int("id").autoincrement().primaryKey(),
+  quotationId: int("quotation_id").notNull().references(() => quotations.id, { onDelete: "cascade" }),
+  actorUserId: int("actor_user_id").references(() => users.id, { onDelete: "set null" }),
+  eventType: mysqlEnum("event_type", ["message", "counteroffer", "ai_suggestion", "accepted", "rejected", "handoff"]).notNull(),
+  message: text("message").notNull(),
+  price: decimal("price", { precision: 12, scale: 2 }),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
 export type User = typeof users.$inferSelect;
 export type InsertUser = typeof users.$inferInsert;
-
-// TODO: Add your tables here
