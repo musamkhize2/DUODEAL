@@ -56,6 +56,25 @@ pnpm db:migrate
 
 Development and the published app share the managed database. Do not use it for destructive experiments or seed test accounts. The checked-in migration adds new tables and does not replace or drop the existing OAuth users table.
 
+## Isolated end-to-end journey harness
+
+`scripts/e2e/marketplace-journeys.mjs` exercises merchant profile/offer publication, buyer request privacy, seller quotation, buyer/seller negotiation, participant permissions, accepted-deal audit events, GroupBuy interest versus commitment and expiry, and expired-listing suppression through the real HTTP/tRPC API. It requires three distinct authenticated sessions and **writes persistent records**. It is not safe for the Manus Preview or the managed database shared with production.
+
+Provision a dedicated disposable staging app and separate isolated database, plus three fresh test accounts (buyer, seller, merchant). Obtain each `webdev_app_session` cookie securely and expose it only to the test process as an environment variable; never commit cookie values or paste them into source. Then run from the project directory:
+
+```sh
+DUODEAL_E2E_BASE_URL=https://staging.example.test \
+DUODEAL_E2E_ALLOW_WRITES=1 \
+DUODEAL_E2E_DATASET_CONFIRMATION=I_CONFIRM_DISPOSABLE_ISOLATED_TEST_DATABASE \
+DUODEAL_E2E_FRESH_ACCOUNTS=1 \
+DUODEAL_E2E_BUYER_COOKIE='webdev_app_session=...' \
+DUODEAL_E2E_SELLER_COOKIE='webdev_app_session=...' \
+DUODEAL_E2E_MERCHANT_COOKIE='webdev_app_session=...' \
+pnpm test:e2e:marketplace
+```
+
+The script blocks localhost and Manus-managed Preview origins, requires explicit write/dataset/fresh-account confirmations, and never prints cookies. It creates uniquely named records and **does not delete them**; use only a disposable database and reset its snapshot separately after the run. The short GroupBuy expiry check waits about 32 seconds. This harness cannot verify live payments, supplier verification, fulfilment, or human Deal Desk assignment.
+
 ## Authentication and authorization
 
 Manus OAuth is the application sign-in provider. Protected procedures derive their actor from the validated `ctx.user`; they do not accept a user ID supplied by the browser. Marketplace offers and supplier-safe request briefs are public reads. Personal deals, profile creation, offer/request creation, joining a group, sending quotations/messages, AI suggestions, and acceptance decisions require sign-in. The request’s buyer is the only participant who can accept or reject a quotation.
