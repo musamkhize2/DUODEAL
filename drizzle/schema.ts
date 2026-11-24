@@ -1,6 +1,8 @@
 import {
   decimal,
+  foreignKey,
   int,
+  json,
   mysqlEnum,
   mysqlTable,
   text,
@@ -68,9 +70,28 @@ export const dealRequests = mysqlTable("deal_requests", {
   deliveryRequirements: text("delivery_requirements"),
   requiredBy: timestamp("required_by"),
   allowsGroupPurchase: int("allows_group_purchase").notNull().default(0),
+  visibility: mysqlEnum("visibility", ["private", "matched", "public"]).notNull().default("private"),
+  idempotencyKey: varchar("idempotency_key", { length: 100 }),
   status: mysqlEnum("status", ["open", "in_negotiation", "fulfilled", "closed"]).notNull().default("open"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().onUpdateNow().notNull(),
+}, (table) => [uniqueIndex("deal_requests_buyer_idempotency_unique").on(table.buyerUserId, table.idempotencyKey)]);
+
+export const dealRequestMatches = mysqlTable("deal_request_matches", {
+  id: int("id").autoincrement().primaryKey(),
+  dealRequestId: int("deal_request_id").notNull().references(() => dealRequests.id, { onDelete: "cascade" }),
+  supplierUserId: int("supplier_user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  createdByUserId: int("created_by_user_id").notNull().references(() => users.id),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (table) => [uniqueIndex("deal_request_matches_request_supplier_unique").on(table.dealRequestId, table.supplierUserId)]);
+
+export const dealRequestEvents = mysqlTable("deal_request_events", {
+  id: int("id").autoincrement().primaryKey(),
+  dealRequestId: int("deal_request_id").notNull().references(() => dealRequests.id, { onDelete: "cascade" }),
+  actorUserId: int("actor_user_id").references(() => users.id, { onDelete: "set null" }),
+  eventType: varchar("event_type", { length: 64 }).notNull(),
+  visibility: mysqlEnum("visibility", ["private", "matched", "public"]),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 
 export const groupBuys = mysqlTable("group_buys", {
@@ -88,9 +109,10 @@ export const groupBuys = mysqlTable("group_buys", {
   countryCode: varchar("country_code", { length: 2 }).notNull().default("ZA"),
   city: varchar("city", { length: 120 }).notNull(),
   commitmentDeadline: timestamp("commitment_deadline").notNull(),
+  idempotencyKey: varchar("idempotency_key", { length: 100 }),
   status: mysqlEnum("status", ["open", "target_reached", "closed"]).notNull().default("open"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
-});
+}, (table) => [uniqueIndex("group_buys_creator_idempotency_unique").on(table.creatorUserId, table.idempotencyKey)]);
 
 export const groupBuyMembers = mysqlTable("group_buy_members", {
   id: int("id").autoincrement().primaryKey(),
@@ -101,6 +123,19 @@ export const groupBuyMembers = mysqlTable("group_buy_members", {
   createdAt: timestamp("created_at").defaultNow().notNull(),
 }, (table) => [uniqueIndex("group_buy_members_group_user_unique").on(table.groupBuyId, table.userId)]);
 
+export const groupBuyEvents = mysqlTable("group_buy_events", {
+  id: int("id").autoincrement().primaryKey(),
+  groupBuyId: int("group_buy_id").notNull().references(() => groupBuys.id, { onDelete: "cascade" }),
+  actorUserId: int("actor_user_id").references(() => users.id, { onDelete: "set null" }),
+  eventType: varchar("event_type", { length: 64 }).notNull(),
+  previousState: varchar("previous_state", { length: 32 }),
+  newState: varchar("new_state", { length: 32 }),
+  quantity: int("quantity"),
+  terms: json("terms").$type<Record<string, unknown> | null>(),
+  correlationId: varchar("correlation_id", { length: 100 }),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (table) => [uniqueIndex("group_buy_events_correlation_unique").on(table.groupBuyId, table.actorUserId, table.correlationId)]);
+
 export const quotations = mysqlTable("quotations", {
   id: int("id").autoincrement().primaryKey(),
   dealRequestId: int("deal_request_id").notNull().references(() => dealRequests.id, { onDelete: "cascade" }),
@@ -110,10 +145,42 @@ export const quotations = mysqlTable("quotations", {
   quantity: int("quantity").notNull(),
   deliveryDays: int("delivery_days"),
   terms: text("terms").notNull(),
+  validUntil: timestamp("valid_until"),
+  idempotencyKey: varchar("idempotency_key", { length: 100 }),
   status: mysqlEnum("status", ["pending", "countered", "accepted", "rejected", "withdrawn"]).notNull().default("pending"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().onUpdateNow().notNull(),
-});
+}, (table) => [uniqueIndex("quotations_seller_idempotency_unique").on(table.sellerUserId, table.idempotencyKey)]);
+
+export const quotationVersions = mysqlTable("quotation_versions", {
+  id: int("id").autoincrement().primaryKey(),
+  quotationId: int("quotation_id").notNull().references(() => quotations.id, { onDelete: "cascade" }),
+  versionNumber: int("version_number").notNull(),
+  actorUserId: int("actor_user_id").references(() => users.id, { onDelete: "set null" }),
+  action: mysqlEnum("action", ["initial", "counteroffer", "renewal"]).notNull(),
+  termsSnapshot: json("terms_snapshot").$type<Record<string, unknown>>().notNull(),
+  idempotencyKey: varchar("idempotency_key", { length: 100 }),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (table) => [
+  uniqueIndex("quotation_versions_quote_number_unique").on(table.quotationId, table.versionNumber),
+  uniqueIndex("quotation_versions_idempotency_unique").on(table.quotationId, table.idempotencyKey),
+]);
+
+export const quotationAcceptances = mysqlTable("quotation_acceptances", {
+  id: int("id").autoincrement().primaryKey(),
+  dealRequestId: int("deal_request_id").notNull().references(() => dealRequests.id),
+  quotationId: int("quotation_id").notNull().references(() => quotations.id),
+  quotationVersionId: int("quotation_version_id").notNull(),
+  buyerUserId: int("buyer_user_id").notNull().references(() => users.id),
+  sellerUserId: int("seller_user_id").notNull().references(() => users.id),
+  termsSnapshot: json("terms_snapshot").$type<Record<string, unknown>>().notNull(),
+  idempotencyKey: varchar("idempotency_key", { length: 100 }).notNull().unique(),
+  acceptedAt: timestamp("accepted_at").defaultNow().notNull(),
+}, (table) => [
+  foreignKey({ name: "qa_version_fk", columns: [table.quotationVersionId], foreignColumns: [quotationVersions.id] }),
+  uniqueIndex("quotation_acceptances_request_unique").on(table.dealRequestId),
+  uniqueIndex("quotation_acceptances_quote_unique").on(table.quotationId),
+]);
 
 export const negotiationEvents = mysqlTable("negotiation_events", {
   id: int("id").autoincrement().primaryKey(),
@@ -122,8 +189,9 @@ export const negotiationEvents = mysqlTable("negotiation_events", {
   eventType: mysqlEnum("event_type", ["message", "counteroffer", "ai_suggestion", "accepted", "rejected", "handoff"]).notNull(),
   message: text("message").notNull(),
   price: decimal("price", { precision: 12, scale: 2 }),
+  correlationId: varchar("correlation_id", { length: 100 }),
   createdAt: timestamp("created_at").defaultNow().notNull(),
-});
+}, (table) => [uniqueIndex("negotiation_events_correlation_unique").on(table.quotationId, table.actorUserId, table.correlationId)]);
 
 export type User = typeof users.$inferSelect;
 export type InsertUser = typeof users.$inferInsert;

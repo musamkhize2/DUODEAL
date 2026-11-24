@@ -46,15 +46,21 @@ pnpm build
 pnpm dev
 ```
 
-The managed preview uses the declared web command on port `3000`. Express serves `/api/health` and the Vite client. Database-backed procedures require the project’s managed database.
+The preview runs the declared staging command on port `3000`; the staging wrapper replaces the production DSN with a least-privilege staging DSN and verifies database identity/privileges before starting the application. Express serves `/api/health` and the Vite client.
 
-Apply checked-in schema changes with:
+For ordinary commands, the bare migration script uses the `DATABASE_URL` in its environment and must not be pointed at production for experimental work. Phase 2 provides explicit isolated commands:
 
 ```sh
-pnpm db:migrate
+pnpm db:provision:isolated
+pnpm db:migrate:development
+pnpm db:migrate:staging
+pnpm dev:development
+pnpm dev:staging
 ```
 
-Development and the published app share the managed database. Do not use it for destructive experiments or seed test accounts. The checked-in migration adds new tables and does not replace or drop the existing OAuth users table.
+The provisioner creates separate development and staging schemas/users on the project's single managed MySQL service. This is logical schema/user isolation, not a separate physical server; never copy production data into either schema. The wrappers fail closed on unknown environments and verify the connected schema, user, and privilege scope. Their distinct passwords are currently derived locally with HMAC-SHA-256 from the managed DSN password and environment context, rather than independently entered/stored secrets; this limits credential separation and means managed-password rotation changes derived credentials. The checked-in migrations are additive and preserve the OAuth users table. Do not run destructive experiments or seed test accounts against production.
+
+The current transaction-integrity work wraps GroupBuy creation/membership updates, quotation creation, counteroffers, and buyer decisions in database transactions with row locks; buyer decisions additionally use a conditional state update. `pnpm check` passes for this change. These code-level checks do not establish concurrency, failure/rollback, or authenticated multi-user acceptance: no such staging E2E has yet been run, and the guarded journey harness still requires three distinct fresh authenticated sessions and explicit write confirmations. Production release remains separately authorized; the configured auto-publish behavior must be reconciled before a checkpoint that could publish.
 
 ## Isolated end-to-end journey harness
 

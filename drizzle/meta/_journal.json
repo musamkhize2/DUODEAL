@@ -15,6 +15,13 @@
       "when": 1795289315730,
       "tag": "0001_duodeal_marketplace",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "5",
+      "when": 1795524962082,
+      "tag": "0002_phase2_idempotency_staging",
+      "breakpoints": true
     }
   ]
 }
