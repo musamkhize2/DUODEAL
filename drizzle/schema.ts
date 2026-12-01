@@ -108,9 +108,13 @@ export const groupBuys = mysqlTable("group_buys", {
   currency: varchar("currency", { length: 3 }).notNull().default("ZAR"),
   countryCode: varchar("country_code", { length: 2 }).notNull().default("ZA"),
   city: varchar("city", { length: 120 }).notNull(),
+  deliveryTerms: text("delivery_terms"),
+  additionalCharges: text("additional_charges"),
+  cancellationTerms: text("cancellation_terms"),
+  postThresholdTerms: text("post_threshold_terms"),
   commitmentDeadline: timestamp("commitment_deadline").notNull(),
   idempotencyKey: varchar("idempotency_key", { length: 100 }),
-  status: mysqlEnum("status", ["open", "target_reached", "closed"]).notNull().default("open"),
+  status: mysqlEnum("status", ["open", "target_reached", "committed", "fulfilment_pending", "completed", "expired", "cancelled", "failed", "closed"]).notNull().default("open"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 }, (table) => [uniqueIndex("group_buys_creator_idempotency_unique").on(table.creatorUserId, table.idempotencyKey)]);
 
@@ -120,6 +124,9 @@ export const groupBuyMembers = mysqlTable("group_buy_members", {
   userId: int("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
   quantity: int("quantity").notNull(),
   participation: mysqlEnum("participation", ["interest", "committed", "withdrawn"]).notNull().default("interest"),
+  thresholdTermsAcceptedAt: timestamp("threshold_terms_accepted_at"),
+  acceptedTermsSnapshot: json("accepted_terms_snapshot").$type<Record<string, unknown> | null>(),
+  triggeredAt: timestamp("triggered_at"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 }, (table) => [uniqueIndex("group_buy_members_group_user_unique").on(table.groupBuyId, table.userId)]);
 

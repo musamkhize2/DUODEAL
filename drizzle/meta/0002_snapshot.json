@@ -1272,8 +1272,8 @@
           "onDelete": "no action",
           "onUpdate": "no action"
         },
-        "quotation_acceptances_quotation_version_id_quotation_versions_id_fk": {
-          "name": "quotation_acceptances_quotation_version_id_quotation_versions_id_fk",
+        "qa_version_fk": {
+          "name": "qa_version_fk",
           "tableFrom": "quotation_acceptances",
           "tableTo": "quotation_versions",
           "columnsFrom": [

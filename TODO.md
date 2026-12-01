@@ -1,5 +1,8 @@
 # DUODEAL implementation outcomes
 
+## Approved decision/status note
+The approved Phase 2 specification supersedes conflicting earlier decisions: deal requests are private by default; qualifying GroupBuy commitments trigger automatically at target only for participants who explicitly accepted the disclosed terms; `musamkhize2/DUODEAL` remains public. GroupBuy consent capture, accepted-terms snapshots, trigger timestamps, committed status and atomic threshold event are implemented; migration 0003 is applied to verified staging. Passing staging evidence currently covers interest exclusion, consent rejection, qualifying participants' snapshots/trigger timestamps, one threshold event and idempotent replay after commitment. Actual participant notification delivery, deadline/race/withdrawal cases and legal review are not complete. Do not mark the corresponding broader Phase 2 outcomes complete based on this partial coverage.
+
 ## 1. Authenticated accounts and buyer/seller onboarding — in progress
 - Use Manus OAuth as the account identity provider; preserve validated starter sessions and show a logged-out state until identity is confirmed.
 - Support an individual or business persona and let a user create/manage a merchant profile; business accounts awaiting review must be labelled pending, not verified.
@@ -18,7 +21,7 @@
 
 ## 4. GroupBuy and demand aggregation — in progress
 - Allow a buyer to create a group purchase or join a compatible existing group, set participation limits, and view combined quantity and progress toward target quantity.
-- Show volume-price thresholds and a commitment deadline; distinguish expressions of interest from binding purchase commitments.
+- Show the qualifying target, declared quantity, price, currency, deadline, delivery/charges, cancellation terms and post-threshold terms before submission. Interest is non-binding. A participant who explicitly accepts the disclosed threshold terms and submits a qualifying quantity is committed automatically when the qualifying target is reached; interest alone never triggers a commitment. Do not imply payment or guaranteed fulfilment.
 - Record each authenticated participant and their quantity/commitment status. Prevent joining outside the group’s allowed state or after its deadline.
 - Only mark a deal ready for participant confirmation when its configured minimum conditions are met; do not initiate a payment or imply funds are held.
 

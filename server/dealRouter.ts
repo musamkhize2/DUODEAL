@@ -229,14 +229,16 @@ export const dealRouter = router({
         id: groupBuys.id, title: groupBuys.title, description: groupBuys.description, category: groupBuys.category,
         targetQuantity: groupBuys.targetQuantity, currentQuantity: groupBuys.currentQuantity, unitPrice: groupBuys.unitPrice,
         targetUnitPrice: groupBuys.targetUnitPrice, currency: groupBuys.currency, countryCode: groupBuys.countryCode,
-        city: groupBuys.city, commitmentDeadline: groupBuys.commitmentDeadline, status: groupBuys.status, createdAt: groupBuys.createdAt,
-      }).from(groupBuys).where(inArray(groupBuys.status, ["open", "target_reached"])).orderBy(desc(groupBuys.createdAt)).limit(100);
+        city: groupBuys.city, deliveryTerms: groupBuys.deliveryTerms, additionalCharges: groupBuys.additionalCharges,
+        cancellationTerms: groupBuys.cancellationTerms, postThresholdTerms: groupBuys.postThresholdTerms,
+        commitmentDeadline: groupBuys.commitmentDeadline, status: groupBuys.status, createdAt: groupBuys.createdAt,
+      }).from(groupBuys).where(inArray(groupBuys.status, ["open", "target_reached", "committed", "fulfilment_pending", "completed", "expired", "cancelled", "failed"])).orderBy(desc(groupBuys.createdAt)).limit(100);
       if (!groups.length) return [];
       const members = await db.select({ groupBuyId: groupBuyMembers.groupBuyId, participation: groupBuyMembers.participation })
         .from(groupBuyMembers).where(inArray(groupBuyMembers.groupBuyId, groups.map(group => group.id)));
       return groups.map(group => ({
         ...group,
-        status: group.commitmentDeadline <= new Date() ? "closed" as const : group.status,
+        status: group.commitmentDeadline <= new Date() && group.status === "open" ? "expired" as const : group.status,
         interestedCount: members.filter(member => member.groupBuyId === group.id && member.participation === "interest").length,
         committedCount: members.filter(member => member.groupBuyId === group.id && member.participation === "committed").length,
       }));
@@ -244,8 +246,9 @@ export const dealRouter = router({
     create: protectedProcedure.input(z.object({
       title: text(180), description: text(), category: z.enum(categories), targetQuantity: z.number().int().min(2).max(10000000),
       unitPrice: money, targetUnitPrice: money.optional(), currency, countryCode, city: text(120),
+      deliveryTerms: text(1000), additionalCharges: text(1000), cancellationTerms: text(1000), postThresholdTerms: text(1000),
       commitmentDeadline: z.string().datetime(),
-      idempotencyKey: z.string().min(8).max(100).optional(),
+      idempotencyKey: z.string().min(8).max(100),
     })).mutation(async ({ ctx, input }) => {
       const db = await dbOrFail();
       const deadline = new Date(input.commitmentDeadline);
@@ -267,42 +270,74 @@ export const dealRouter = router({
         return { success: true, groupId, replayed: false };
       });
     }),
-    join: protectedProcedure.input(z.object({ groupId: z.number().int().positive(), quantity: z.number().int().positive().max(1000000), participation: z.enum(["interest", "committed"]), idempotencyKey: z.string().min(8).max(100).optional() }))
+    join: protectedProcedure.input(z.object({ groupId: z.number().int().positive(), quantity: z.number().int().positive().max(1000000), participation: z.enum(["interest", "committed"]), thresholdTermsAccepted: z.boolean().optional(), idempotencyKey: z.string().min(8).max(100) }))
       .mutation(async ({ ctx, input }) => {
         const db = await dbOrFail();
         return db.transaction(async (tx) => {
           const [group] = await tx.select().from(groupBuys).where(eq(groupBuys.id, input.groupId)).limit(1).for("update");
-          if (!group || group.status !== "open" || group.commitmentDeadline <= new Date()) throw new Error("This group purchase is no longer accepting participants.");
-          if (input.idempotencyKey) {
-            const [replay] = await tx.select({ id: groupBuyEvents.id }).from(groupBuyEvents)
-              .where(and(eq(groupBuyEvents.groupBuyId, input.groupId), eq(groupBuyEvents.actorUserId, ctx.user.id), eq(groupBuyEvents.correlationId, input.idempotencyKey))).limit(1);
-            if (replay) return { success: true, replayed: true };
-          }
+          if (!group) throw new Error("This group purchase no longer exists.");
+          const [replay] = await tx.select({ id: groupBuyEvents.id }).from(groupBuyEvents)
+            .where(and(eq(groupBuyEvents.groupBuyId, input.groupId), eq(groupBuyEvents.actorUserId, ctx.user.id), eq(groupBuyEvents.correlationId, input.idempotencyKey))).limit(1);
+          if (replay) return { success: true, replayed: true };
+          if (group.status !== "open" || group.commitmentDeadline <= new Date()) throw new Error("This group purchase is no longer accepting participants.");
+          if (input.participation === "committed" && input.thresholdTermsAccepted !== true) throw new Error("Confirm that the disclosed GroupBuy threshold terms apply before submitting a qualifying commitment.");
           const [member] = await tx.select().from(groupBuyMembers)
             .where(and(eq(groupBuyMembers.groupBuyId, input.groupId), eq(groupBuyMembers.userId, ctx.user.id))).limit(1).for("update");
           if (group.creatorUserId === ctx.user.id && input.quantity > 0 && !member) throw new Error("The creator is already listed as a participant.");
           const previous = member?.participation === "committed" ? member.quantity : 0;
           const next = input.participation === "committed" ? input.quantity : 0;
           const total = Math.max(0, group.currentQuantity + next - previous);
-          if (total > group.targetQuantity) throw new Error("This quantity would exceed the group's target. Ask the organizer about a revised target.");
+          const termsSnapshot = {
+            title: group.title, description: group.description, category: group.category,
+            targetQuantity: group.targetQuantity, unitPrice: group.unitPrice, targetUnitPrice: group.targetUnitPrice,
+            currency: group.currency, countryCode: group.countryCode, city: group.city,
+            deliveryTerms: group.deliveryTerms, additionalCharges: group.additionalCharges,
+            commitmentDeadline: group.commitmentDeadline.toISOString(), cancellationTerms: group.cancellationTerms,
+            postThresholdTerms: group.postThresholdTerms,
+          };
           if (member) {
-            await tx.update(groupBuyMembers).set({ quantity: input.quantity, participation: input.participation })
+            await tx.update(groupBuyMembers).set({
+              quantity: input.quantity, participation: input.participation,
+              thresholdTermsAcceptedAt: input.participation === "committed" ? new Date() : null,
+              acceptedTermsSnapshot: input.participation === "committed" ? termsSnapshot : null,
+              triggeredAt: null,
+            })
               .where(eq(groupBuyMembers.id, member.id));
           } else {
-            await tx.insert(groupBuyMembers).values({ groupBuyId: input.groupId, userId: ctx.user.id, quantity: input.quantity, participation: input.participation });
+            await tx.insert(groupBuyMembers).values({
+              groupBuyId: input.groupId, userId: ctx.user.id, quantity: input.quantity, participation: input.participation,
+              thresholdTermsAcceptedAt: input.participation === "committed" ? new Date() : null,
+              acceptedTermsSnapshot: input.participation === "committed" ? termsSnapshot : null,
+            });
+          }
+          const thresholdReached = group.status === "open" && next > 0 && total >= group.targetQuantity;
+          if (thresholdReached) {
+            const eligible = await tx.select().from(groupBuyMembers)
+              .where(and(eq(groupBuyMembers.groupBuyId, input.groupId), eq(groupBuyMembers.participation, "committed"), isNull(groupBuyMembers.triggeredAt)))
+              .for("update");
+            for (const participant of eligible) {
+              if (!participant.thresholdTermsAcceptedAt || !participant.acceptedTermsSnapshot) continue;
+              await tx.update(groupBuyMembers).set({ triggeredAt: new Date() }).where(eq(groupBuyMembers.id, participant.id));
+              await tx.insert(groupBuyEvents).values({
+                groupBuyId: input.groupId, actorUserId: ctx.user.id, eventType: "threshold_commitment_triggered",
+                previousState: "open", newState: "committed", quantity: participant.quantity,
+                terms: { participantUserId: participant.userId, acceptedTermsSnapshot: participant.acceptedTermsSnapshot },
+                correlationId: `trigger-${participant.userId}-${input.idempotencyKey}`.slice(0, 100),
+              });
+            }
           }
           await tx.update(groupBuys).set({
             currentQuantity: total,
-            status: total >= group.targetQuantity ? "target_reached" : "open",
+            status: thresholdReached ? "committed" : total >= group.targetQuantity ? "target_reached" : "open",
           }).where(and(eq(groupBuys.id, input.groupId), eq(groupBuys.status, "open")));
           await tx.insert(groupBuyEvents).values({
             groupBuyId: input.groupId, actorUserId: ctx.user.id,
             eventType: !member ? (input.participation === "interest" ? "interest_joined" : "commitment_submitted") : "participation_changed",
-            previousState: group.status, newState: total >= group.targetQuantity ? "target_reached" : "open",
-            quantity: input.quantity, terms: { participation: input.participation, previousCommittedQuantity: previous, newCommittedQuantity: next },
+            previousState: group.status, newState: thresholdReached ? "committed" : total >= group.targetQuantity ? "target_reached" : "open",
+            quantity: input.quantity, terms: { participation: input.participation, previousCommittedQuantity: previous, newCommittedQuantity: next, thresholdTermsAccepted: input.participation === "committed", acceptedTermsSnapshot: input.participation === "committed" ? termsSnapshot : null },
             correlationId: input.idempotencyKey ?? null,
           });
-          if (total >= group.targetQuantity) await tx.insert(groupBuyEvents).values({ groupBuyId: input.groupId, actorUserId: ctx.user.id, eventType: "target_reached", previousState: "open", newState: "target_reached", quantity: total, terms: null });
+          if (thresholdReached) await tx.insert(groupBuyEvents).values({ groupBuyId: input.groupId, actorUserId: ctx.user.id, eventType: "threshold_reached_and_committed", previousState: "open", newState: "committed", quantity: total, terms: { targetQuantity: group.targetQuantity, triggeredParticipantCount: true }, correlationId: `threshold-${input.groupId}` });
           return { success: true, replayed: false };
         });
       }),
