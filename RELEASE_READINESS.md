@@ -8,7 +8,7 @@
 
 - Webdev `publishing.auto_publish` is **false** (confirmed by a fresh configuration read after update). A canonical `main` checkpoint will therefore not automatically deploy. This is a containment setting, not production-release authorization.
 - Production publication remains a separate, explicit action. Do not call the Publish operation, run production migrations, or otherwise promote an application version until the release gates below have evidence and the user explicitly authorizes the production release.
-- Webdev's current canonical repository provider is Manus. The active `origin` points to the Manus-managed canonical project repository, not to `musamkhize2/DUODEAL`. Treat the public GitHub repository as a separate mirror until a sync/push and matching commit SHA are verified. Preserve its public visibility; do not infer synchronization from either repository's state.
+- Webdev's current canonical repository provider is Manus. The active `origin` points to the Manus-managed canonical project repository, not to `musamkhize2/DUODEAL`. Candidate checkpoint is `5509175df7bb94dd7f332c5b29d0f81ba466a076`; public GitHub `main` was observed at `8edfcf796d8bea4e0349270789b771a031b26757`. These branches have no common ancestor. No GitHub push was attempted; do not force-push or merge unrelated histories as an automatic sync. Preserve public visibility and resolve the source-of-truth/history reconciliation deliberately before release.
 
 ## Pipeline configuration inspected
 
