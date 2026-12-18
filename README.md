@@ -11,7 +11,7 @@ DUODEAL is a responsive, database-backed commercial marketplace MVP. It demonstr
 - **Deal requests:** Authenticated buyers publish requirements, quantity, location, delivery needs, optional target and maximum unit prices, required date, and permission to aggregate demand. Public supplier briefs do not disclose the buyer’s target or maximum price.
 - **Merchant Hub:** An authenticated seller can submit a business profile and publish offers. The status begins as “Pending review” and is never promoted to verified by the application.
 - **GroupBuy:** Authenticated users create a group with target, deadline and commercial terms; interest is non-binding. Before entering a qualifying quantity, participants must explicitly accept the disclosed threshold-trigger terms. If qualifying committed quantities reach the target before expiry/cancellation, the transaction atomically records the threshold and triggers eligible participants' commitments; interest never counts. Progress separates interest from qualifying quantity. Staging tests cover the core trigger, consent, terms snapshot and retry path. The current system records the trigger but does not deliver customer notifications; payment, supplier verification and fulfilment are not connected.
-- **Quotations and negotiation:** Suppliers can quote against open requests. Only the request’s buyer may accept or reject a quotation. Messages, counteroffers, AI suggestions, and decisions are timestamped in the negotiation timeline. Counterparty reads are role-filtered; private buyer price limits are not returned to suppliers.
+- **Quotations and negotiation:** Suppliers can quote against open requests. Only the request’s buyer may accept or reject a quotation. Messages, counteroffers, AI suggestions, and decisions are timestamped in the negotiation timeline. Counterparty reads are role-filtered; private buyer price limits are not returned to suppliers. Buyers also have a Deal Twin comparison for quotes on the same request and in the same currency, ranked by stated unit price, delivery days, or quantity coverage. It does not calculate landed cost or convert currencies; unspecified charges stay unspecified.
 - **DealMaker:** When the managed AI service is available, an authenticated participant may request a short, non-binding language draft. It is saved as a clearly labelled suggestion and cannot send or accept an offer. If the service is unavailable, manual negotiation remains usable.
 - **My Deals:** A signed-in user sees their requests, offers, and quotations, with participant-specific negotiation access.
 
@@ -24,6 +24,9 @@ Phase 2 schema migration 0003 is applied only to the isolated staging database. 
 | Path | Responsibility |
 | --- | --- |
 | `client/src/pages/Home.tsx` | Responsive DUODEAL workspace and product flows |
+| `client/src/components/DealTwin.tsx` | Buyer-facing same-request quote comparison panel |
+| `client/src/lib/dealTwin.ts` | Deterministic quote grouping, expiry eligibility, and priority ranking |
+| `server/dealTwin.test.ts` | Deal Twin matching, currency, ranking, and expiry tests |
 | `client/src/index.css` | Brand tokens, responsive layouts, and form styling |
 | `client/src/_core/hooks/useAuth.ts` | Starter auth hook; validated identity state and logout |
 | `client/src/const.ts` | Starter Manus OAuth login navigation |
