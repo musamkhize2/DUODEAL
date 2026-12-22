@@ -1,3 +1,3 @@
 export default {
-  logoUrl: "https://files.manuscdn.com/user_upload_by_module/session_file/310519663914468663/VNkKhGvRCgwwjMQr.svg",
+  logoUrl: "./client/public/deal-collective-logo.png",
 };

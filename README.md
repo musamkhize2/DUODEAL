@@ -1,8 +1,8 @@
-# DUODEAL — Better Deals. Mutual Value.
+# Deal-Collective — Global Deals. Shared Value.
 
-DUODEAL is a responsive, database-backed commercial marketplace MVP. It demonstrates buyer requests, seller offers, GroupBuy demand aggregation, quotations, and an auditable negotiation thread for authenticated users. The initial commercial context is a KwaZulu-Natal pilot in South Africa, with country and currency fields designed for future markets.
+Deal-Collective is a responsive, database-backed commercial marketplace MVP. It demonstrates buyer requests, seller offers, GroupBuy demand aggregation, quotations, and an auditable negotiation thread for authenticated users. The marketplace is global: country, currency, and local commercial terms belong to each individual deal.
 
-> **Prototype and transaction notice:** DUODEAL is not a payment service or a verified-supplier directory. Business profiles remain “Pending review”; listings and supplier claims are not independently verified. GroupBuy threshold commitments are recorded according to participant opt-in and disclosed terms, but no payment is taken, no customer funds are held, and shipping, tax, customs, refunds, or fulfilment are not connected. GroupBuy binding language requires legal review before live use. Confirm transaction and legal terms separately before relying on them.
+> **Prototype and transaction notice:** Deal-Collective is not a payment service or a verified-supplier directory. Business profiles remain “Pending review”; listings and supplier claims are not independently verified. GroupBuy threshold commitments are recorded according to participant opt-in and disclosed terms, but no payment is taken, no customer funds are held, and shipping, tax, customs, refunds, or fulfilment are not connected. GroupBuy binding language requires legal review before live use. Confirm transaction and legal terms separately before relying on them.
 
 ## Built product flows
 
@@ -23,19 +23,23 @@ Phase 2 schema migration 0003 is applied only to the isolated staging database. 
 
 | Path | Responsibility |
 | --- | --- |
-| `client/src/pages/Home.tsx` | Responsive DUODEAL workspace and product flows |
+| `client/src/pages/Home.tsx` | Responsive Deal-Collective workspace, branded navigation, walkthrough and product flows |
 | `client/src/components/DealTwin.tsx` | Buyer-facing same-request quote comparison panel |
 | `client/src/lib/dealTwin.ts` | Deterministic quote grouping, expiry eligibility, and priority ranking |
 | `server/dealTwin.test.ts` | Deal Twin matching, currency, ranking, and expiry tests |
-| `client/src/index.css` | Brand tokens, responsive layouts, and form styling |
+| `client/src/index.css` | Deal-Collective navy-and-gold brand tokens, responsive layouts, and form styling |
 | `client/src/_core/hooks/useAuth.ts` | Starter auth hook; validated identity state and logout |
 | `client/src/const.ts` | Starter Manus OAuth login navigation |
 | `server/routers.ts` | Root tRPC router, system and auth routes |
 | `server/dealRouter.ts` | Marketplace, requests, merchant profiles, groups, quotations, and negotiation procedures |
 | `server/db.ts` | Shared MySQL connection and user persistence helpers |
-| `drizzle/schema.ts` | User and DUODEAL domain table definitions |
+| `drizzle/schema.ts` | User and Deal-Collective domain table definitions |
 | `drizzle/0001_duodeal_marketplace.sql` | Additive marketplace-table migration |
-| `client/public/manus-routes.json` | Actual website route manifest |
+| `client/public/manus-routes.json` | Actual website route manifest and route display titles |
+| `client/public/deal-collective-logo.png` | Transparent navy-and-gold globe-and-orbit brand mark used in the site and project branding |
+| `client/index.html` | Document title, theme color, and search description |
+| `app.config.ts` | Project-level logo metadata |
+| `architecture.md` | Current application structure and approved Deal-Collective visual direction |
 | `plan.md` / `TODO.md` | Approved product direction and implementation criteria |
 
 The marketplace tables are `merchant_profiles`, `listings`, `deal_requests`, `group_buys`, `group_buy_members`, `quotations`, and `negotiation_events`. User-owned data is keyed to the session user ID; quotations and messages are checked against the buyer/seller participants. Buyer maximum pricing is retained for the buyer’s private request but omitted from supplier-facing discovery and quotation responses.
@@ -74,13 +78,13 @@ The current transaction-integrity work wraps GroupBuy creation/membership update
 Provision a dedicated disposable staging app and separate isolated database, plus three fresh test accounts (buyer, seller, merchant). Obtain each `webdev_app_session` cookie securely and expose it only to the test process as an environment variable; never commit cookie values or paste them into source. Then run from the project directory:
 
 ```sh
-DUODEAL_E2E_BASE_URL=https://staging.example.test \
-DUODEAL_E2E_ALLOW_WRITES=1 \
-DUODEAL_E2E_DATASET_CONFIRMATION=I_CONFIRM_DISPOSABLE_ISOLATED_TEST_DATABASE \
-DUODEAL_E2E_FRESH_ACCOUNTS=1 \
-DUODEAL_E2E_BUYER_COOKIE='webdev_app_session=...' \
-DUODEAL_E2E_SELLER_COOKIE='webdev_app_session=...' \
-DUODEAL_E2E_MERCHANT_COOKIE='webdev_app_session=...' \
+Deal-Collective_E2E_BASE_URL=https://staging.example.test \
+Deal-Collective_E2E_ALLOW_WRITES=1 \
+Deal-Collective_E2E_DATASET_CONFIRMATION=I_CONFIRM_DISPOSABLE_ISOLATED_TEST_DATABASE \
+Deal-Collective_E2E_FRESH_ACCOUNTS=1 \
+Deal-Collective_E2E_BUYER_COOKIE='webdev_app_session=...' \
+Deal-Collective_E2E_SELLER_COOKIE='webdev_app_session=...' \
+Deal-Collective_E2E_MERCHANT_COOKIE='webdev_app_session=...' \
 pnpm test:e2e:marketplace
 ```
 
@@ -104,4 +108,4 @@ The roadmap is to add human review and compliance controls; connect an authorize
 
 ## Product design
 
-The interface uses an editorial trade-journal visual language: deep forest ink, warm paper, a leaf-green mutual-value accent, Manrope interface type, and Newsreader display headings. Desktop uses a workspace rail and asymmetric overview; mobile uses a compact bottom navigation. Reduced-motion preferences are respected.
+The interface uses a global-commerce visual language: deep maritime navy, warm globe-gold accents, cool porcelain surfaces, Manrope interface type, and Newsreader editorial headings. The transparent globe-and-orbit logo anchors the brand. Desktop uses a persistent workspace rail and responsive working canvas; mobile uses compact bottom navigation. Reduced-motion preferences are respected. Country and currency remain set per deal; the visual rebrand does not change marketplace behavior.

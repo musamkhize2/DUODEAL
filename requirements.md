@@ -1,8 +1,12 @@
-# DUODEAL product requirements
+# Deal-Collective product requirements
 
 ## Product scope
 
-DUODEAL is a global, database-backed B2B marketplace for buyers and suppliers. Location and currency are explicit transaction data; the product must not infer a home market from its founder or current pilot. Authenticated actors come from the validated session. Personal records and negotiation threads are visible only to their owners or authorized participants.
+Deal-Collective is a global, database-backed B2B marketplace for buyers and suppliers. Location and currency are explicit transaction data set per deal; the product must not infer a home market from its founder or current pilot. Authenticated actors come from the validated session. Personal records and negotiation threads are visible only to their owners or authorized participants.
+
+## Brand and experience
+
+Use the Deal-Collective name consistently in visible website copy, browser metadata, route titles, and project branding. The supplied navy-and-gold globe/partnership artwork is the visual reference; use a clean transparent logo asset where it improves recognition. The interface palette should coordinate with the logo while keeping text readable and accessible.
 
 ## Marketplace and requests
 

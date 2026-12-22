@@ -26,6 +26,7 @@ export const users = mysqlTable("users", {
 export const merchantProfiles = mysqlTable("merchant_profiles", {
   id: int("id").autoincrement().primaryKey(),
   ownerUserId: int("owner_user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  idempotencyKey: varchar("idempotency_key", { length: 100 }),
   businessName: varchar("business_name", { length: 180 }).notNull(),
   businessType: varchar("business_type", { length: 80 }).notNull(),
   countryCode: varchar("country_code", { length: 2 }).notNull().default("ZA"),
@@ -33,11 +34,15 @@ export const merchantProfiles = mysqlTable("merchant_profiles", {
   verificationStatus: mysqlEnum("verification_status", ["pending", "approved", "rejected"]).notNull().default("pending"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().onUpdateNow().notNull(),
-}, (table) => [uniqueIndex("merchant_profiles_owner_unique").on(table.ownerUserId)]);
+}, (table) => [
+  uniqueIndex("merchant_profiles_owner_unique").on(table.ownerUserId),
+  uniqueIndex("merchant_profiles_owner_idempotency_unique").on(table.ownerUserId, table.idempotencyKey),
+]);
 
 export const listings = mysqlTable("listings", {
   id: int("id").autoincrement().primaryKey(),
   sellerUserId: int("seller_user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  idempotencyKey: varchar("idempotency_key", { length: 100 }),
   merchantProfileId: int("merchant_profile_id").references(() => merchantProfiles.id, { onDelete: "set null" }),
   title: varchar("title", { length: 180 }).notNull(),
   description: text("description").notNull(),
@@ -53,7 +58,7 @@ export const listings = mysqlTable("listings", {
   status: mysqlEnum("status", ["draft", "published", "closed"]).notNull().default("published"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().onUpdateNow().notNull(),
-});
+}, (table) => [uniqueIndex("listings_seller_idempotency_unique").on(table.sellerUserId, table.idempotencyKey)]);
 
 export const dealRequests = mysqlTable("deal_requests", {
   id: int("id").autoincrement().primaryKey(),
@@ -91,8 +96,9 @@ export const dealRequestEvents = mysqlTable("deal_request_events", {
   actorUserId: int("actor_user_id").references(() => users.id, { onDelete: "set null" }),
   eventType: varchar("event_type", { length: 64 }).notNull(),
   visibility: mysqlEnum("visibility", ["private", "matched", "public"]),
+  correlationId: varchar("correlation_id", { length: 100 }),
   createdAt: timestamp("created_at").defaultNow().notNull(),
-});
+}, (table) => [uniqueIndex("deal_request_events_correlation_unique").on(table.dealRequestId, table.actorUserId, table.correlationId)]);
 
 export const groupBuys = mysqlTable("group_buys", {
   id: int("id").autoincrement().primaryKey(),

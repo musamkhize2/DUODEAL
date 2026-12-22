@@ -31,6 +31,16 @@ async function dbOrFail() {
   return db;
 }
 
+function isDuplicateKeyError(error: unknown): boolean {
+  let current: unknown = error;
+  for (let depth = 0; depth < 4 && current && typeof current === "object"; depth += 1) {
+    const candidate = current as { code?: unknown; errno?: unknown; cause?: unknown };
+    if (candidate.code === "ER_DUP_ENTRY" || Number(candidate.errno) === 1062) return true;
+    current = candidate.cause;
+  }
+  return false;
+}
+
 async function negotiationContext(quotationId: number, actorId: number) {
   const db = await dbOrFail();
   const [row] = await db.select({
@@ -59,13 +69,17 @@ export const dealRouter = router({
       businessType: text(80),
       countryCode,
       city: text(120),
+      idempotencyKey: z.string().min(8).max(100),
     })).mutation(async ({ ctx, input }) => {
       const db = await dbOrFail();
-      const [existing] = await db.select({ id: merchantProfiles.id }).from(merchantProfiles)
+      const [existing] = await db.select({ id: merchantProfiles.id, idempotencyKey: merchantProfiles.idempotencyKey }).from(merchantProfiles)
         .where(eq(merchantProfiles.ownerUserId, ctx.user.id)).limit(1);
-      if (existing) throw new Error("A merchant profile already exists for this account.");
+      if (existing) {
+        if (existing.idempotencyKey === input.idempotencyKey) return { success: true, replayed: true };
+        throw new Error("A merchant profile already exists for this account.");
+      }
       await db.insert(merchantProfiles).values({ ...input, ownerUserId: ctx.user.id, verificationStatus: "pending" });
-      return { success: true };
+      return { success: true, replayed: false };
     }),
   }),
   listings: router({
@@ -98,8 +112,12 @@ export const dealRouter = router({
       minimumOrder: z.number().int().positive().max(100000000), countryCode, city: text(120),
       deliveryTerms: z.string().trim().max(1500).default(""),
       expiresAt: z.string().datetime().optional(),
+      idempotencyKey: z.string().min(8).max(100),
     })).mutation(async ({ ctx, input }) => {
       const db = await dbOrFail();
+      const [existing] = await db.select({ id: listings.id }).from(listings)
+        .where(and(eq(listings.sellerUserId, ctx.user.id), eq(listings.idempotencyKey, input.idempotencyKey))).limit(1);
+      if (existing) return { success: true, listingId: existing.id, replayed: true };
       const [profile] = await db.select().from(merchantProfiles)
         .where(eq(merchantProfiles.ownerUserId, ctx.user.id)).limit(1);
       await db.insert(listings).values({
@@ -110,7 +128,7 @@ export const dealRouter = router({
         expiresAt: input.expiresAt ? new Date(input.expiresAt) : null,
         status: "published",
       });
-      return { success: true };
+      return { success: true, replayed: false };
     }),
     mine: protectedProcedure.query(async ({ ctx }) => {
       const db = await dbOrFail();
@@ -157,7 +175,7 @@ export const dealRouter = router({
       allowsGroupPurchase: z.boolean().default(false),
       visibility: z.enum(["private", "matched", "public"]).default("private"),
       matchedSupplierIds: z.array(z.number().int().positive()).max(100).default([]),
-      idempotencyKey: z.string().min(8).max(100).optional(),
+      idempotencyKey: z.string().min(8).max(100),
     }).superRefine((input, ctx) => {
       if (input.targetPrice && input.maximumPrice && input.targetPrice > input.maximumPrice) {
         ctx.addIssue({ code: "custom", message: "Target price cannot exceed your maximum authorized price.", path: ["targetPrice"] });
@@ -170,11 +188,9 @@ export const dealRouter = router({
       const requiredBy = input.requiredBy ? new Date(input.requiredBy) : null;
       if (requiredBy && requiredBy <= new Date()) throw new Error("The required-by date must be in the future.");
       return db.transaction(async (tx) => {
-        if (input.idempotencyKey) {
-          const [existing] = await tx.select({ id: dealRequests.id }).from(dealRequests)
-            .where(and(eq(dealRequests.buyerUserId, ctx.user.id), eq(dealRequests.idempotencyKey, input.idempotencyKey))).limit(1);
-          if (existing) return { success: true, requestId: existing.id, replayed: true };
-        }
+        const [existing] = await tx.select({ id: dealRequests.id }).from(dealRequests)
+          .where(and(eq(dealRequests.buyerUserId, ctx.user.id), eq(dealRequests.idempotencyKey, input.idempotencyKey))).limit(1);
+        if (existing) return { success: true, requestId: existing.id, replayed: true };
         if (input.visibility === "matched") {
           const suppliers = await tx.select({ id: users.id }).from(users).where(inArray(users.id, input.matchedSupplierIds));
           if (suppliers.length !== new Set(input.matchedSupplierIds).size || input.matchedSupplierIds.includes(ctx.user.id)) {
@@ -193,19 +209,23 @@ export const dealRouter = router({
         if (input.visibility === "matched") await tx.insert(dealRequestMatches).values(input.matchedSupplierIds.map(supplierUserId => ({
           dealRequestId: requestId, supplierUserId, createdByUserId: ctx.user.id,
         })));
-        await tx.insert(dealRequestEvents).values({ dealRequestId: requestId, actorUserId: ctx.user.id, eventType: "created", visibility: input.visibility });
+        await tx.insert(dealRequestEvents).values({ dealRequestId: requestId, actorUserId: ctx.user.id, eventType: "created", visibility: input.visibility, correlationId: input.idempotencyKey });
         return { success: true, requestId, replayed: false };
       });
     }),
     setVisibility: protectedProcedure.input(z.object({
       requestId: z.number().int().positive(), visibility: z.enum(["private", "matched", "public"]),
       matchedSupplierIds: z.array(z.number().int().positive()).max(100).default([]),
+      idempotencyKey: z.string().min(8).max(100),
     })).mutation(async ({ ctx, input }) => {
       if (input.visibility === "matched" && !input.matchedSupplierIds.length) throw new Error("Choose at least one supplier for a matched request.");
       const db = await dbOrFail();
       return db.transaction(async (tx) => {
         const [request] = await tx.select().from(dealRequests).where(eq(dealRequests.id, input.requestId)).limit(1).for("update");
         if (!request || request.buyerUserId !== ctx.user.id) throw new Error("Deal request not found or not owned by this account.");
+        const [replay] = await tx.select({ id: dealRequestEvents.id }).from(dealRequestEvents)
+          .where(and(eq(dealRequestEvents.dealRequestId, input.requestId), eq(dealRequestEvents.actorUserId, ctx.user.id), eq(dealRequestEvents.correlationId, input.idempotencyKey))).limit(1);
+        if (replay) return { success: true, replayed: true };
         if (input.visibility === "matched") {
           const suppliers = await tx.select({ id: users.id }).from(users).where(inArray(users.id, input.matchedSupplierIds));
           if (suppliers.length !== new Set(input.matchedSupplierIds).size || input.matchedSupplierIds.includes(ctx.user.id)) throw new Error("One or more selected suppliers are invalid.");
@@ -213,8 +233,8 @@ export const dealRouter = router({
         await tx.delete(dealRequestMatches).where(eq(dealRequestMatches.dealRequestId, input.requestId));
         if (input.visibility === "matched") await tx.insert(dealRequestMatches).values(input.matchedSupplierIds.map(supplierUserId => ({ dealRequestId: input.requestId, supplierUserId, createdByUserId: ctx.user.id })));
         await tx.update(dealRequests).set({ visibility: input.visibility }).where(eq(dealRequests.id, input.requestId));
-        await tx.insert(dealRequestEvents).values({ dealRequestId: input.requestId, actorUserId: ctx.user.id, eventType: "visibility_changed", visibility: input.visibility });
-        return { success: true };
+        await tx.insert(dealRequestEvents).values({ dealRequestId: input.requestId, actorUserId: ctx.user.id, eventType: "visibility_changed", visibility: input.visibility, correlationId: input.idempotencyKey });
+        return { success: true, replayed: false };
       });
     }),
     mine: protectedProcedure.query(async ({ ctx }) => {
@@ -253,22 +273,30 @@ export const dealRouter = router({
       const db = await dbOrFail();
       const deadline = new Date(input.commitmentDeadline);
       if (deadline <= new Date()) throw new Error("The commitment deadline must be in the future.");
-      return db.transaction(async (tx) => {
-        if (input.idempotencyKey) {
+      try {
+        return await db.transaction(async (tx) => {
           const [existing] = await tx.select({ id: groupBuys.id }).from(groupBuys)
             .where(and(eq(groupBuys.creatorUserId, ctx.user.id), eq(groupBuys.idempotencyKey, input.idempotencyKey))).limit(1);
           if (existing) return { success: true, groupId: existing.id, replayed: true };
-        }
-        const result = await tx.insert(groupBuys).values({
-          ...input, creatorUserId: ctx.user.id,
-          unitPrice: input.unitPrice.toFixed(2), targetUnitPrice: input.targetUnitPrice?.toFixed(2) ?? null,
-          commitmentDeadline: deadline, currentQuantity: 0, status: "open", idempotencyKey: input.idempotencyKey ?? null,
+          const result = await tx.insert(groupBuys).values({
+            ...input, creatorUserId: ctx.user.id,
+            unitPrice: input.unitPrice.toFixed(2), targetUnitPrice: input.targetUnitPrice?.toFixed(2) ?? null,
+            commitmentDeadline: deadline, currentQuantity: 0, status: "open", idempotencyKey: input.idempotencyKey,
+          });
+          const groupId = Number(result[0].insertId);
+          await tx.insert(groupBuyMembers).values({ groupBuyId: groupId, userId: ctx.user.id, quantity: 0, participation: "interest" });
+          await tx.insert(groupBuyEvents).values({ groupBuyId: groupId, actorUserId: ctx.user.id, eventType: "group_created", previousState: null, newState: "open", quantity: 0, terms: { title: input.title, targetQuantity: input.targetQuantity, unitPrice: input.unitPrice, currency: input.currency, commitmentDeadline: deadline.toISOString() }, correlationId: input.idempotencyKey });
+          return { success: true, groupId, replayed: false };
         });
-        const groupId = Number(result[0].insertId);
-        await tx.insert(groupBuyMembers).values({ groupBuyId: groupId, userId: ctx.user.id, quantity: 0, participation: "interest" });
-        await tx.insert(groupBuyEvents).values({ groupBuyId: groupId, actorUserId: ctx.user.id, eventType: "group_created", previousState: null, newState: "open", quantity: 0, terms: { title: input.title, targetQuantity: input.targetQuantity, unitPrice: input.unitPrice, currency: input.currency, commitmentDeadline: deadline.toISOString() }, correlationId: input.idempotencyKey ?? null });
-        return { success: true, groupId, replayed: false };
-      });
+      } catch (error) {
+        // The preflight read is not a lock. A concurrent request with the same key
+        // can win the unique index between that read and insert; replay its result.
+        if (!isDuplicateKeyError(error)) throw error;
+        const [existing] = await db.select({ id: groupBuys.id }).from(groupBuys)
+          .where(and(eq(groupBuys.creatorUserId, ctx.user.id), eq(groupBuys.idempotencyKey, input.idempotencyKey))).limit(1);
+        if (!existing) throw error;
+        return { success: true, groupId: existing.id, replayed: true };
+      }
     }),
     join: protectedProcedure.input(z.object({ groupId: z.number().int().positive(), quantity: z.number().int().positive().max(1000000), participation: z.enum(["interest", "committed"]), thresholdTermsAccepted: z.boolean().optional(), idempotencyKey: z.string().min(8).max(100) }))
       .mutation(async ({ ctx, input }) => {
@@ -376,15 +404,13 @@ export const dealRouter = router({
       deliveryDate: z.string().datetime().optional(), paymentTerms: text(1000).optional(),
       validUntil: z.string().datetime().optional(), conditions: z.string().trim().max(2000).default(""),
       supportingDocumentRefs: z.array(z.string().trim().min(1).max(500)).max(10).default([]),
-      idempotencyKey: z.string().min(8).max(100).optional(),
+      idempotencyKey: z.string().min(8).max(100),
     })).mutation(async ({ ctx, input }) => {
       const db = await dbOrFail();
       return db.transaction(async (tx) => {
-        if (input.idempotencyKey) {
-          const [existing] = await tx.select({ id: quotations.id }).from(quotations)
-            .where(and(eq(quotations.sellerUserId, ctx.user.id), eq(quotations.idempotencyKey, input.idempotencyKey))).limit(1);
-          if (existing) return { success: true, quotationId: existing.id, replayed: true };
-        }
+        const [existing] = await tx.select({ id: quotations.id }).from(quotations)
+          .where(and(eq(quotations.sellerUserId, ctx.user.id), eq(quotations.idempotencyKey, input.idempotencyKey))).limit(1);
+        if (existing) return { success: true, quotationId: existing.id, replayed: true };
         const [request] = await tx.select().from(dealRequests)
           .where(eq(dealRequests.id, input.dealRequestId)).limit(1).for("update");
         if (!request || !["open", "in_negotiation"].includes(request.status)) throw new Error("This deal request is no longer open.");
@@ -429,7 +455,7 @@ export const dealRouter = router({
         .leftJoin(users, eq(negotiationEvents.actorUserId, users.id))
         .where(eq(negotiationEvents.quotationId, input.quotationId)).orderBy(negotiationEvents.createdAt);
     }),
-    sendMessage: protectedProcedure.input(z.object({ quotationId: z.number().int().positive(), message: text(2000), price: money.optional(), idempotencyKey: z.string().min(8).max(100).optional() }))
+    sendMessage: protectedProcedure.input(z.object({ quotationId: z.number().int().positive(), message: text(2000), price: money.optional(), idempotencyKey: z.string().min(8).max(100) }))
       .mutation(async ({ ctx, input }) => {
         const db = await dbOrFail();
         return db.transaction(async (tx) => {
@@ -438,11 +464,9 @@ export const dealRouter = router({
           const [request] = await tx.select().from(dealRequests).where(eq(dealRequests.id, quotation.dealRequestId)).limit(1);
           if (!request || (quotation.sellerUserId !== ctx.user.id && request.buyerUserId !== ctx.user.id)) throw new Error("You are not a participant in this negotiation.");
           if (["accepted", "rejected", "withdrawn"].includes(quotation.status)) throw new Error("This proposal is closed to new messages.");
-          if (input.idempotencyKey) {
-            const [replay] = await tx.select({ id: negotiationEvents.id }).from(negotiationEvents)
-              .where(and(eq(negotiationEvents.quotationId, input.quotationId), eq(negotiationEvents.actorUserId, ctx.user.id), eq(negotiationEvents.correlationId, input.idempotencyKey))).limit(1);
-            if (replay) return { success: true, replayed: true };
-          }
+          const [replay] = await tx.select({ id: negotiationEvents.id }).from(negotiationEvents)
+            .where(and(eq(negotiationEvents.quotationId, input.quotationId), eq(negotiationEvents.actorUserId, ctx.user.id), eq(negotiationEvents.correlationId, input.idempotencyKey))).limit(1);
+          if (replay) return { success: true, replayed: true };
           const [latestVersion] = await tx.select().from(quotationVersions).where(eq(quotationVersions.quotationId, input.quotationId)).orderBy(desc(quotationVersions.versionNumber)).limit(1);
           if (input.price) {
             const proposedTerms = {
@@ -454,27 +478,31 @@ export const dealRouter = router({
             const updated = await tx.update(quotations).set({ unitPrice: input.price.toFixed(2), status: "countered" })
               .where(and(eq(quotations.id, input.quotationId), inArray(quotations.status, ["pending", "countered"])));
             if (!Number(updated[0]?.affectedRows ?? 0)) throw new Error("This quotation changed while you were countering it. Refresh and try again.");
-            await tx.insert(quotationVersions).values({ quotationId: input.quotationId, versionNumber: (latestVersion?.versionNumber ?? 0) + 1, actorUserId: ctx.user.id, action: "counteroffer", termsSnapshot: proposedTerms, idempotencyKey: input.idempotencyKey ?? null });
+            await tx.insert(quotationVersions).values({ quotationId: input.quotationId, versionNumber: (latestVersion?.versionNumber ?? 0) + 1, actorUserId: ctx.user.id, action: "counteroffer", termsSnapshot: proposedTerms, idempotencyKey: input.idempotencyKey });
           }
           await tx.insert(negotiationEvents).values({
             quotationId: input.quotationId, actorUserId: ctx.user.id,
             eventType: input.price ? "counteroffer" : "message", message: input.message,
             price: input.price?.toFixed(2) ?? null,
-            correlationId: input.idempotencyKey ?? null,
+            correlationId: input.idempotencyKey,
           });
           return { success: true, replayed: false };
         });
       }),
-    requestHandoff: protectedProcedure.input(z.object({ quotationId: z.number().int().positive() })).mutation(async ({ ctx, input }) => {
+    requestHandoff: protectedProcedure.input(z.object({ quotationId: z.number().int().positive(), idempotencyKey: z.string().min(8).max(100) })).mutation(async ({ ctx, input }) => {
       const { db, quotation } = await negotiationContext(input.quotationId, ctx.user.id);
       if (["accepted", "rejected", "withdrawn"].includes(quotation.status)) throw new Error("This proposal is closed to new activity.");
+      const [replay] = await db.select({ id: negotiationEvents.id }).from(negotiationEvents)
+        .where(and(eq(negotiationEvents.quotationId, input.quotationId), eq(negotiationEvents.actorUserId, ctx.user.id), eq(negotiationEvents.correlationId, input.idempotencyKey))).limit(1);
+      if (replay) return { success: true, replayed: true };
       await db.insert(negotiationEvents).values({
         quotationId: input.quotationId,
         actorUserId: ctx.user.id,
         eventType: "handoff",
         message: "A participant requested human Deal Desk assistance. Assignment is not connected in this MVP.",
+        correlationId: input.idempotencyKey,
       });
-      return { success: true };
+      return { success: true, replayed: false };
     }),
     decide: protectedProcedure.input(z.object({ quotationId: z.number().int().positive(), decision: z.enum(["accepted", "rejected"]), idempotencyKey: z.string().min(8).max(100) }))
       .mutation(async ({ ctx, input }) => {
@@ -520,9 +548,12 @@ export const dealRouter = router({
           return { success: true, replayed: false };
         });
       }),
-    aiSuggestion: protectedProcedure.input(z.object({ quotationId: z.number().int().positive() })).mutation(async ({ ctx, input }) => {
+    aiSuggestion: protectedProcedure.input(z.object({ quotationId: z.number().int().positive(), idempotencyKey: z.string().min(8).max(100) })).mutation(async ({ ctx, input }) => {
       const { db, quotation, request } = await negotiationContext(input.quotationId, ctx.user.id);
       if (["accepted", "rejected", "withdrawn"].includes(quotation.status)) throw new Error("This proposal is closed to new suggestions.");
+      const [replay] = await db.select({ message: negotiationEvents.message }).from(negotiationEvents)
+        .where(and(eq(negotiationEvents.quotationId, input.quotationId), eq(negotiationEvents.actorUserId, ctx.user.id), eq(negotiationEvents.correlationId, input.idempotencyKey))).limit(1);
+      if (replay) return { suggestion: replay.message, replayed: true };
       if (!ENV.forgeApiUrl || !ENV.forgeApiKey) throw new Error("The AI suggestion service is not configured. You can continue the negotiation manually.");
       const response = await fetch(`${ENV.forgeApiUrl}/v1/chat/completions`, {
         method: "POST",
@@ -539,8 +570,8 @@ export const dealRouter = router({
       if (!response.ok || body.error) throw new Error(body.error?.message ?? "AI suggestion is temporarily unavailable.");
       const suggestion = body.choices?.[0]?.message?.content?.trim().slice(0, 1000);
       if (!suggestion) throw new Error("No AI suggestion was returned. Please continue manually.");
-      await db.insert(negotiationEvents).values({ quotationId: input.quotationId, actorUserId: ctx.user.id, eventType: "ai_suggestion", message: suggestion });
-      return { suggestion };
+      await db.insert(negotiationEvents).values({ quotationId: input.quotationId, actorUserId: ctx.user.id, eventType: "ai_suggestion", message: suggestion, correlationId: input.idempotencyKey });
+      return { suggestion, replayed: false };
     }),
   }),
 });
