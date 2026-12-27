@@ -9,7 +9,7 @@
 - Webdev `publishing.auto_publish` was verified **false** at revision 2 before this implementation step. Routine canonical checkpoints will not deploy automatically. This is a temporary release-safety control, not production-release authorization.
 - No production publish, migration, or data write was performed in this readiness step. The owner reported on 27 December that the Preview query errors resolved after the prior guarded staging migration.
 - The canonical repository provider remains Manus. Public GitHub `musamkhize2/DUODEAL` is a separate repository with a previously observed unrelated history. Do not force-push, merge unrelated histories, or treat the public GitHub branch as the canonical release source. Reconcile the intended source-of-truth relationship before release.
-- Canonical source baseline before this local work is commit `30cf9ab` (`Rebrand marketplace and harden idempotent deal writes`). The notification implementation and evidence updates are local changes; repository source reconciliation is still required before treating them as a release candidate.
+- Canonical source baseline before this work is commit `30cf9ab` (`Rebrand marketplace and harden idempotent deal writes`). The tested notification candidate is pushed to public GitHub on `manus/gap-in-app-notifications-2026-12-27` at `c4c9fa0cefff42c7509934fc14582d5931a3d0f2`. Public `main` remains unchanged at `8122d24549189894638998d9dbb007e1c770258c`; the histories remain unrelated, so this branch is not merged, deployed, or treated as the canonical release source. Reconcile the intended source of truth before integration.
 
 ## 2. Evidence completed in this step
 
