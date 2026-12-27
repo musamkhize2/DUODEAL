@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
-  ArrowDownLeft, ArrowLeftRight, ArrowRight, ArrowUpRight, BadgeCheck, Bell, Boxes,
+  ArrowDownLeft, ArrowLeftRight, ArrowRight, ArrowUpRight, BadgeCheck, Boxes,
   BriefcaseBusiness, Building2, Check, ChevronDown, CircleHelp, Compass, FileCheck2,
   Clock3, Handshake, Headphones, LayoutDashboard, LogOut, MessageSquareText, PackageSearch, Play, Plus,
   Search, Send, ShieldCheck, ShoppingBag, ShoppingCart, Sparkles, Store, Users,
@@ -12,6 +12,7 @@ import { startLogin } from "@/const";
 import { trpc } from "@/lib/trpc";
 import { formatDateLabel, formatMoney } from "@/lib/formatting";
 import { DealTwin } from "@/components/DealTwin";
+import { NotificationInbox } from "@/components/NotificationInbox";
 
 const categories = ["Building & hardware", "FMCG & groceries", "Wholesale & surplus", "Services", "Other"] as const;
 type View = "Overview" | "Marketplace" | "Deal Requests" | "GroupBuy" | "My Deals" | "Negotiation Centre" | "Merchant Hub";
@@ -111,7 +112,7 @@ export default function Home() {
     </aside>
 
     <main className="main-shell">
-      <header className="topbar"><div className="breadcrumb"><span>DEAL-COLLECTIVE</span><span>/</span><strong>{view}</strong></div><div className="top-actions"><div className="location-pill"><span className="location-pin" />Market flexible <ChevronDown size={13} /></div><button className="icon-button notification-button" aria-label="Notifications"><Bell size={18} /><i /></button>{user ? <div className="user-menu"><div className="avatar">{initials(user.name)}</div><div className="user-copy"><strong>{user.name || "DEAL-COLLECTIVE member"}</strong><small>Member account</small></div><button className="icon-button" aria-label="Sign out" title="Sign out" onClick={signOut}><LogOut size={17} /></button></div> : <button className="button button-dark sign-in" onClick={() => startLogin()}>Sign in <ArrowRight size={15} /></button>}</div></header>
+      <header className="topbar"><div className="breadcrumb"><span>DEAL-COLLECTIVE</span><span>/</span><strong>{view}</strong></div><div className="top-actions"><div className="location-pill"><span className="location-pin" />Market flexible <ChevronDown size={13} /></div><NotificationInbox authenticated={!!user} onOpenGroup={() => goto("GroupBuy")} onSignIn={() => startLogin()} />{user ? <div className="user-menu"><div className="avatar">{initials(user.name)}</div><div className="user-copy"><strong>{user.name || "DEAL-COLLECTIVE member"}</strong><small>Member account</small></div><button className="icon-button" aria-label="Sign out" title="Sign out" onClick={signOut}><LogOut size={17} /></button></div> : <button className="button button-dark sign-in" onClick={() => startLogin()}>Sign in <ArrowRight size={15} /></button>}</div></header>
       <div className="page-wrap">
         <Banner>Prototype environment · accepting a proposal records an explicit test decision only. Payments, supplier verification, and fulfilment are not connected.</Banner>
         {view === "Overview" && <Overview user={user} offers={listings.data ?? []} requestsCount={counts.requests} groupCount={counts.groups} quoteCount={quotes.data?.length ?? 0} onNavigate={goto} onCreate={setForm} />}

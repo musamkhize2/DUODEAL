@@ -2,6 +2,7 @@ import {
   decimal,
   foreignKey,
   int,
+  index,
   json,
   mysqlEnum,
   mysqlTable,
@@ -148,6 +149,23 @@ export const groupBuyEvents = mysqlTable("group_buy_events", {
   correlationId: varchar("correlation_id", { length: 100 }),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 }, (table) => [uniqueIndex("group_buy_events_correlation_unique").on(table.groupBuyId, table.actorUserId, table.correlationId)]);
+
+export const userNotifications = mysqlTable("user_notifications", {
+  id: int("id").autoincrement().primaryKey(),
+  userId: int("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  kind: mysqlEnum("kind", ["groupbuy_threshold_reached"]).notNull(),
+  title: varchar("title", { length: 160 }).notNull(),
+  body: text("body").notNull(),
+  groupBuyId: int("group_buy_id").notNull().references(() => groupBuys.id, { onDelete: "cascade" }),
+  idempotencyKey: varchar("idempotency_key", { length: 100 }).notNull(),
+  readAt: timestamp("read_at"),
+  readIdempotencyKey: varchar("read_idempotency_key", { length: 100 }),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (table) => [
+  uniqueIndex("user_notifications_recipient_event_unique").on(table.userId, table.idempotencyKey),
+  uniqueIndex("user_notifications_read_key_unique").on(table.userId, table.readIdempotencyKey),
+  index("user_notifications_recipient_created_idx").on(table.userId, table.createdAt),
+]);
 
 export const quotations = mysqlTable("quotations", {
   id: int("id").autoincrement().primaryKey(),

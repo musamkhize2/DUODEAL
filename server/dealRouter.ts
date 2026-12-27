@@ -14,6 +14,7 @@ import {
   quotations,
   quotationVersions,
   users,
+  userNotifications,
 } from "../drizzle/schema";
 import { getDb } from "./db";
 import { ENV } from "./_core/env";
@@ -352,6 +353,11 @@ export const dealRouter = router({
                 terms: { participantUserId: participant.userId, acceptedTermsSnapshot: participant.acceptedTermsSnapshot },
                 correlationId: `trigger-${participant.userId}-${input.idempotencyKey}`.slice(0, 100),
               });
+              await tx.insert(userNotifications).values({
+                userId: participant.userId, kind: "groupbuy_threshold_reached", title: "GroupBuy threshold reached",
+                body: `The qualifying quantity threshold was reached for “${group.title}”. Review the group details and your accepted terms. No payment or fulfilment has occurred.`,
+                groupBuyId: input.groupId, idempotencyKey: `group-threshold-${input.groupId}-${participant.userId}`,
+              });
             }
           }
           await tx.update(groupBuys).set({
@@ -377,6 +383,37 @@ export const dealRouter = router({
       return db.select({ event: groupBuyEvents, actorName: users.name }).from(groupBuyEvents)
         .leftJoin(users, eq(groupBuyEvents.actorUserId, users.id)).where(eq(groupBuyEvents.groupBuyId, input.groupId))
         .orderBy(groupBuyEvents.createdAt);
+    }),
+  }),
+  notifications: router({
+    mine: protectedProcedure.query(async ({ ctx }) => {
+      const db = await dbOrFail();
+      return db.select({
+        id: userNotifications.id, kind: userNotifications.kind, title: userNotifications.title,
+        body: userNotifications.body, groupBuyId: userNotifications.groupBuyId,
+        readAt: userNotifications.readAt, createdAt: userNotifications.createdAt,
+      }).from(userNotifications).where(eq(userNotifications.userId, ctx.user.id))
+        .orderBy(desc(userNotifications.createdAt)).limit(100);
+    }),
+    markRead: protectedProcedure.input(z.object({
+      notificationId: z.number().int().positive(), idempotencyKey: z.string().min(8).max(100),
+    })).mutation(async ({ ctx, input }) => {
+      const db = await dbOrFail();
+      return db.transaction(async (tx) => {
+        const [keyReplay] = await tx.select({ id: userNotifications.id }).from(userNotifications)
+          .where(and(eq(userNotifications.userId, ctx.user.id), eq(userNotifications.readIdempotencyKey, input.idempotencyKey))).limit(1);
+        if (keyReplay) {
+          if (keyReplay.id !== input.notificationId) throw new Error("This idempotency key was already used for a different notification.");
+          return { success: true, replayed: true };
+        }
+        const [notification] = await tx.select().from(userNotifications)
+          .where(and(eq(userNotifications.id, input.notificationId), eq(userNotifications.userId, ctx.user.id))).limit(1).for("update");
+        if (!notification) throw new Error("Notification not found.");
+        if (notification.readAt) return { success: true, replayed: true };
+        await tx.update(userNotifications).set({ readAt: new Date(), readIdempotencyKey: input.idempotencyKey })
+          .where(and(eq(userNotifications.id, notification.id), eq(userNotifications.userId, ctx.user.id)));
+        return { success: true, replayed: false };
+      });
     }),
   }),
   quotations: router({

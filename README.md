@@ -10,7 +10,7 @@ Deal-Collective is a responsive, database-backed commercial marketplace MVP. It 
 - **Marketplace:** Search and filter published offers by category. Seller offers include description, price/currency, stock, minimum order, country/city, and delivery terms. A marketplace enquiry starts a buyer-led request seeded from the selected offer.
 - **Deal requests:** Authenticated buyers publish requirements, quantity, location, delivery needs, optional target and maximum unit prices, required date, and permission to aggregate demand. Public supplier briefs do not disclose the buyer’s target or maximum price.
 - **Merchant Hub:** An authenticated seller can submit a business profile and publish offers. The status begins as “Pending review” and is never promoted to verified by the application.
-- **GroupBuy:** Authenticated users create a group with target, deadline and commercial terms; interest is non-binding. Before entering a qualifying quantity, participants must explicitly accept the disclosed threshold-trigger terms. If qualifying committed quantities reach the target before expiry/cancellation, the transaction atomically records the threshold and triggers eligible participants' commitments; interest never counts. Progress separates interest from qualifying quantity. Staging tests cover the core trigger, consent, terms snapshot and retry path. The current system records the trigger but does not deliver customer notifications; payment, supplier verification and fulfilment are not connected.
+- **GroupBuy:** Authenticated users create a group with target, deadline and commercial terms; interest is non-binding. Before entering a qualifying quantity, participants must explicitly accept the disclosed threshold-trigger terms. If qualifying committed quantities reach the target before expiry/cancellation, the transaction atomically records the threshold and triggers eligible participants' commitments; interest never counts. Progress separates interest from qualifying quantity. Each eligible committed participant receives one durable in-app notification in that same transaction. The authenticated inbox lists only the current user's notices and supports idempotent mark-read. Notice copy states that no payment or fulfilment has occurred. Email, SMS, push and offline delivery are not implemented; payment, supplier verification and fulfilment are not connected.
 - **Quotations and negotiation:** Suppliers can quote against open requests. Only the request’s buyer may accept or reject a quotation. Messages, counteroffers, AI suggestions, and decisions are timestamped in the negotiation timeline. Counterparty reads are role-filtered; private buyer price limits are not returned to suppliers. Buyers also have a Deal Twin comparison for quotes on the same request and in the same currency, ranked by stated unit price, delivery days, or quantity coverage. It does not calculate landed cost or convert currencies; unspecified charges stay unspecified.
 - **DealMaker:** When the managed AI service is available, an authenticated participant may request a short, non-binding language draft. It is saved as a clearly labelled suggestion and cannot send or accept an offer. If the service is unavailable, manual negotiation remains usable.
 - **My Deals:** A signed-in user sees their requests, offers, and quotations, with participant-specific negotiation access.
@@ -19,11 +19,12 @@ Deal-Collective is a responsive, database-backed commercial marketplace MVP. It 
 
 The app uses React 19, TypeScript, Vite, Tailwind CSS, Express, tRPC, Drizzle ORM, and the project’s managed MySQL database.
 
-Phase 2 schema migration 0003 is applied only to the isolated staging database. The staging wrapper verifies the database identity before writes. Current checks include TypeScript, unit tests, the staging request-idempotency and GroupBuy trigger integrations, and a production build. Multi-account UI journeys, full concurrency/rollback/security coverage, notification delivery, operational backup/incident procedures, legal review, and explicit production-release authorization remain outstanding. Do not treat the current evidence as Phase 2 or live-launch completion. Check `RELEASE_READINESS.md` for the production gates. Auto-publish has been disabled to prevent a checkpoint from deploying before explicit production-release authorization; no production release has been initiated. The active Webdev canonical repository is Manus-managed. Its candidate commit and public GitHub `main` have unrelated histories, so no GitHub push was attempted; do not force-push or merge unrelated histories without an explicit source-of-truth reconciliation.
+Production release remains **unauthorized**. On 27 December 2026, a fresh temporary loopback-only MariaDB applied migrations `0000`–`0005`, then the full suite passed **29/29 tests**; its seven database integration cases included notification recipient/privacy/read-replay behavior and rollback when notification insertion fails. The disposable server and data directory were removed. `pnpm check` and `pnpm build` passed. The build still reports the existing `/api/platform/config.js` bundling warning and a client chunk above Vite’s 500 kB advisory threshold. A separate no-database run passed 22 tests and skipped the seven database cases. These tests establish local MariaDB evidence only, not managed-environment migration compatibility. Full real-account buyer/seller/merchant E2E, expiry/cancellation boundary races and final quantity reconciliation, backup/restore and incident exercises, legal review, production runtime verification, and explicit release authorization remain open. In-app GroupBuy notices are implemented; external email/SMS/push delivery is not. See `RELEASE_READINESS.md` for current evidence and gates. Auto-publish was previously verified false (revision 2); no production release or managed-database migration was initiated in this step. The active Webdev canonical repository is Manus-managed. Its candidate history and public GitHub `main` have unrelated histories; preserve both histories and reconcile the source of truth before synchronization—do not force-push or merge unrelated histories blindly.
 
 | Path | Responsibility |
 | --- | --- |
 | `client/src/pages/Home.tsx` | Responsive Deal-Collective workspace, branded navigation, walkthrough and product flows |
+| `client/src/components/NotificationInbox.tsx` | Authenticated, recipient-scoped notification inbox and idempotent mark-read UI |
 | `client/src/components/DealTwin.tsx` | Buyer-facing same-request quote comparison panel |
 | `client/src/lib/dealTwin.ts` | Deterministic quote grouping, expiry eligibility, and priority ranking |
 | `server/dealTwin.test.ts` | Deal Twin matching, currency, ranking, and expiry tests |
@@ -31,10 +32,13 @@ Phase 2 schema migration 0003 is applied only to the isolated staging database. 
 | `client/src/_core/hooks/useAuth.ts` | Starter auth hook; validated identity state and logout |
 | `client/src/const.ts` | Starter Manus OAuth login navigation |
 | `server/routers.ts` | Root tRPC router, system and auth routes |
-| `server/dealRouter.ts` | Marketplace, requests, merchant profiles, groups, quotations, and negotiation procedures |
+| `server/dealRouter.ts` | Marketplace, requests, merchant profiles, groups, quotations, notifications, and negotiation procedures |
 | `server/db.ts` | Shared MySQL connection and user persistence helpers |
 | `drizzle/schema.ts` | User and Deal-Collective domain table definitions |
+| `drizzle/0000_initial_users.sql`–`drizzle/0005_0005_user_notifications.sql` | Ordered MySQL-compatible schema migration chain (six migrations) |
 | `drizzle/0001_duodeal_marketplace.sql` | Additive marketplace-table migration |
+| `drizzle/0004_write_idempotency.sql` | Additive idempotency and write-deduplication schema |
+| `drizzle/0005_0005_user_notifications.sql` | Recipient-scoped in-app notices, unique event/read keys, and inbox index |
 | `client/public/manus-routes.json` | Actual website route manifest and route display titles |
 | `client/public/deal-collective-logo.png` | Transparent navy-and-gold globe-and-orbit brand mark used in the site and project branding |
 | `client/index.html` | Document title, theme color, and search description |
@@ -42,7 +46,7 @@ Phase 2 schema migration 0003 is applied only to the isolated staging database. 
 | `architecture.md` | Current application structure and approved Deal-Collective visual direction |
 | `plan.md` / `TODO.md` | Approved product direction and implementation criteria |
 
-The marketplace tables are `merchant_profiles`, `listings`, `deal_requests`, `group_buys`, `group_buy_members`, `quotations`, and `negotiation_events`. User-owned data is keyed to the session user ID; quotations and messages are checked against the buyer/seller participants. Buyer maximum pricing is retained for the buyer’s private request but omitted from supplier-facing discovery and quotation responses.
+The marketplace tables are `merchant_profiles`, `listings`, `deal_requests`, `group_buys`, `group_buy_members`, `user_notifications`, `quotations`, and `negotiation_events`. User-owned data is keyed to the session user ID; notification reads are filtered by the validated recipient, and quotations/messages are checked against buyer/seller participants. Buyer maximum pricing is retained for the buyer’s private request but omitted from supplier-facing discovery and quotation responses.
 
 ## Running and migrations
 
@@ -69,7 +73,7 @@ pnpm dev:staging
 
 The provisioner creates separate development and staging schemas/users on the project's single managed MySQL service. This is logical schema/user isolation, not a separate physical server; never copy production data into either schema. The wrappers fail closed on unknown environments and verify the connected schema, user, and privilege scope. Their distinct passwords are currently derived locally with HMAC-SHA-256 from the managed DSN password and environment context, rather than independently entered/stored secrets; this limits credential separation and means managed-password rotation changes derived credentials. The checked-in migrations are additive and preserve the OAuth users table. Do not run destructive experiments or seed test accounts against production.
 
-The current transaction-integrity work wraps GroupBuy creation/membership updates, quotation creation, counteroffers, and buyer decisions in database transactions with row locks; buyer decisions additionally use a conditional state update. `pnpm check` passes for this change. These code-level checks do not establish concurrency, failure/rollback, or authenticated multi-user acceptance: no such staging E2E has yet been run, and the guarded journey harness still requires three distinct fresh authenticated sessions and explicit write confirmations. Production release remains separately unauthorized; auto-publish is disabled. Do not call Publish or run production migrations until the authorization gates in `RELEASE_READINESS.md` are satisfied and the user explicitly authorizes the release.
+The transaction-integrity path wraps GroupBuy creation/membership updates, threshold notifications, quotation creation, counteroffers, and buyer decisions in database transactions with row locks; buyer decisions also use a conditional state update. The 27 December isolated suite verifies rollback on GroupBuy audit and notification insert failures, expired-join non-persistence, and recipient-scoped notification delivery/read replay. Expiry-versus-join/cancellation boundary races and final quantity reconciliation still need dedicated evidence. The guarded journey harness requires three distinct fresh authenticated sessions and explicit write confirmations; no full authenticated multi-account acceptance run is recorded. Production release remains separately unauthorized. Do not call Publish or run production migrations until the gates in `RELEASE_READINESS.md` are satisfied and release is explicitly authorized.
 
 ## Isolated end-to-end journey harness
 
@@ -78,13 +82,13 @@ The current transaction-integrity work wraps GroupBuy creation/membership update
 Provision a dedicated disposable staging app and separate isolated database, plus three fresh test accounts (buyer, seller, merchant). Obtain each `webdev_app_session` cookie securely and expose it only to the test process as an environment variable; never commit cookie values or paste them into source. Then run from the project directory:
 
 ```sh
-Deal-Collective_E2E_BASE_URL=https://staging.example.test \
-Deal-Collective_E2E_ALLOW_WRITES=1 \
-Deal-Collective_E2E_DATASET_CONFIRMATION=I_CONFIRM_DISPOSABLE_ISOLATED_TEST_DATABASE \
-Deal-Collective_E2E_FRESH_ACCOUNTS=1 \
-Deal-Collective_E2E_BUYER_COOKIE='webdev_app_session=...' \
-Deal-Collective_E2E_SELLER_COOKIE='webdev_app_session=...' \
-Deal-Collective_E2E_MERCHANT_COOKIE='webdev_app_session=...' \
+DUODEAL_E2E_BASE_URL=https://staging.example.test \
+DUODEAL_E2E_ALLOW_WRITES=1 \
+DUODEAL_E2E_DATASET_CONFIRMATION=I_CONFIRM_DISPOSABLE_ISOLATED_TEST_DATABASE \
+DUODEAL_E2E_FRESH_ACCOUNTS=1 \
+DUODEAL_E2E_BUYER_COOKIE='webdev_app_session=...' \
+DUODEAL_E2E_SELLER_COOKIE='webdev_app_session=...' \
+DUODEAL_E2E_MERCHANT_COOKIE='webdev_app_session=...' \
 pnpm test:e2e:marketplace
 ```
 

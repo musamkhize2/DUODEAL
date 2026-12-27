@@ -2,7 +2,7 @@
 
 ## Existing application architecture
 
-The application remains the existing React 19, TypeScript, Vite, Express, tRPC, Drizzle ORM, and MySQL web application. Shared marketplace views live in `client/src/pages/Home.tsx`; global visual tokens and responsive layout live in `client/src/index.css`; the route manifest and browser metadata remain in `client/public/manus-routes.json` and `client/index.html`. No transaction, persistence, or authentication architecture changes are part of this rebrand. Country and currency remain properties of individual deals.
+The application remains the existing React 19, TypeScript, Vite, Express, tRPC, Drizzle ORM, and MySQL web application. Shared marketplace views live in `client/src/pages/Home.tsx`; global visual tokens and responsive layout live in `client/src/index.css`; the route manifest and browser metadata remain in `client/public/manus-routes.json` and `client/index.html`. Production-readiness work adds recipient-scoped in-app notifications: GroupBuy threshold notifications are inserted in the same transaction as the state transition, exposed only to their recipient through tRPC, and shown in the authenticated workspace bell/inbox. The inbox is in-app only; no email, SMS, push, or offline-delivery provider is configured. Country and currency remain properties of individual deals.
 
 ## Design
 

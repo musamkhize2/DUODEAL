@@ -24,6 +24,10 @@ In the buyer's Negotiation Centre, compare quotations only when they belong to t
 
 Interest is non-binding. Only participants who explicitly accept disclosed terms and submit qualifying quantities are recorded as committed under the current GroupBuy rule. Payment, custody of funds, supplier verification, tax/customs calculation, shipping, and fulfilment are not connected; the interface must not claim they are.
 
+## Participant notifications
+
+When an opted-in GroupBuy reaches its qualifying threshold, the application creates one durable, recipient-scoped in-app notification for each eligible committed participant in the same database transaction as the threshold state change. A participant can read only their own notifications and mark them read idempotently. The message must describe only the recorded status and remind the participant that no payment or fulfilment has occurred. This implementation delivers notifications in the authenticated workspace inbox; it does not claim email, SMS, push, or offline delivery.
+
 ## Quality and release
 
 Meaningful ranking, expiry, privacy, and authorization behavior requires persistent tests. Do not write test data to the shared managed production database. Production release remains gated by `RELEASE_READINESS.md` and requires explicit authorization.
