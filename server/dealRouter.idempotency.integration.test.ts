@@ -584,6 +584,14 @@ describe.skipIf(!enabled)("isolated/staging integration: idempotency", () => {
     expect(members.filter(member => member.participation === "committed").every(member => member.thresholdTermsAcceptedAt && member.acceptedTermsSnapshot)).toBe(true);
     expect(thresholdEvents).toHaveLength(1);
 
+    const visibleHistory = await callerA.deal.groups.events({ groupId });
+    const visibleHistoryForB = await callerB.deal.groups.events({ groupId });
+    expect(visibleHistory.map(event => event.eventType)).toEqual(["group_created", "threshold_reached_and_committed"]);
+    expect(visibleHistoryForB).toEqual(visibleHistory);
+    expect(Object.keys(visibleHistory[0]).sort()).toEqual(["createdAt", "eventType", "id", "newState", "previousState", "quantity"]);
+    expect(visibleHistory.some(event => event.eventType === "threshold_commitment_triggered")).toBe(false);
+    expect(visibleHistory.some(event => "terms" in event || "actorUserId" in event || "actorName" in event)).toBe(false);
+
     const inboxA = await callerA.deal.notifications.mine();
     const inboxB = await callerB.deal.notifications.mine();
     const creatorInbox = await creator.deal.notifications.mine();

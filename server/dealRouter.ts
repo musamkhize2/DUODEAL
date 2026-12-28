@@ -380,8 +380,17 @@ export const dealRouter = router({
       const [member] = await db.select({ id: groupBuyMembers.id }).from(groupBuyMembers)
         .where(and(eq(groupBuyMembers.groupBuyId, input.groupId), eq(groupBuyMembers.userId, ctx.user.id))).limit(1);
       if (!member) throw new Error("Only GroupBuy participants can view its event history.");
-      return db.select({ event: groupBuyEvents, actorName: users.name }).from(groupBuyEvents)
-        .leftJoin(users, eq(groupBuyEvents.actorUserId, users.id)).where(eq(groupBuyEvents.groupBuyId, input.groupId))
+      // Per-participant event terms contain identities and accepted-term snapshots.
+      // Expose only group-level lifecycle events and an explicit safe projection.
+      return db.select({
+        id: groupBuyEvents.id, eventType: groupBuyEvents.eventType,
+        previousState: groupBuyEvents.previousState, newState: groupBuyEvents.newState,
+        quantity: groupBuyEvents.quantity, createdAt: groupBuyEvents.createdAt,
+      }).from(groupBuyEvents)
+        .where(and(
+          eq(groupBuyEvents.groupBuyId, input.groupId),
+          inArray(groupBuyEvents.eventType, ["group_created", "threshold_reached_and_committed"]),
+        ))
         .orderBy(groupBuyEvents.createdAt);
     }),
   }),
