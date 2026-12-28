@@ -43,6 +43,13 @@
       "when": 1798374700155,
       "tag": "0005_0005_user_notifications",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "5",
+      "when": 1798458000000,
+      "tag": "0006_paypal_sandbox_payments",
+      "breakpoints": true
     }
   ]
 }

@@ -433,11 +433,15 @@ export const dealRouter = router({
         .innerJoin(users, eq(quotations.sellerUserId, users.id))
         .where(or(eq(quotations.sellerUserId, ctx.user.id), eq(dealRequests.buyerUserId, ctx.user.id)))
         .orderBy(desc(quotations.updatedAt)).limit(100);
+      const acceptances = await db.select({ id: quotationAcceptances.id, quotationId: quotationAcceptances.quotationId, termsSnapshot: quotationAcceptances.termsSnapshot })
+        .from(quotationAcceptances).where(inArray(quotationAcceptances.quotationId, rows.map(row => row.quotation.id)));
       return rows.map(row => {
         const isBuyer = row.request.buyerUserId === ctx.user.id;
+        const acceptance = isBuyer ? acceptances.find(item => item.quotationId === row.quotation.id) : undefined;
         return {
           ...row,
           isBuyer,
+          acceptance: acceptance ? { id: acceptance.id, termsSnapshot: acceptance.termsSnapshot } : null,
           request: isBuyer ? row.request : { ...row.request, targetPrice: null, maximumPrice: null },
         };
       });

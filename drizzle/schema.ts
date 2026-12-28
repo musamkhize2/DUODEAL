@@ -226,3 +226,23 @@ export const negotiationEvents = mysqlTable("negotiation_events", {
 
 export type User = typeof users.$inferSelect;
 export type InsertUser = typeof users.$inferInsert;
+
+export const paypalPayments = mysqlTable("paypal_payments", {
+  id: varchar("id", { length: 36 }).primaryKey(),
+  acceptanceId: int("acceptance_id").notNull().references(() => quotationAcceptances.id),
+  buyerUserId: int("buyer_user_id").notNull().references(() => users.id),
+  providerOrderId: varchar("provider_order_id", { length: 32 }).unique(),
+  amount: decimal("amount", { precision: 12, scale: 2 }).notNull(),
+  currency: varchar("currency", { length: 3 }).notNull(),
+  status: mysqlEnum("status", ["creating", "created", "approved", "completed", "failed"]).notNull().default("creating"),
+  consentAt: timestamp("consent_at").notNull(),
+  capturedAt: timestamp("captured_at"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().onUpdateNow().notNull(),
+}, (table) => [uniqueIndex("paypal_payment_acceptance_unique").on(table.acceptanceId), uniqueIndex("paypal_payment_order_unique").on(table.providerOrderId)]);
+
+export const paypalWebhookEvents = mysqlTable("paypal_webhook_events", {
+  eventId: varchar("event_id", { length: 64 }).primaryKey(),
+  eventType: varchar("event_type", { length: 120 }).notNull(),
+  processedAt: timestamp("processed_at").defaultNow().notNull(),
+});

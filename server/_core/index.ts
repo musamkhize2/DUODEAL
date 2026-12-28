@@ -7,10 +7,14 @@ import { publicPlatformScript } from "./publicConfig";
 import { appRouter } from "../routers";
 import { createContext } from "./context";
 import { serveStatic, setupVite } from "./vite";
+import { registerPaypalRoutes } from "../paypalRoutes";
 
 async function startServer() {
   const app = express();
   const server = createServer(app);
+  // PayPal signatures require exact raw bytes before any JSON parsing.
+  app.post("/api/paypal/webhook", express.raw({ type: "application/json", limit: "1mb" }), (req, _res, next) => { try { req.body = JSON.parse(req.body.toString("utf8")); next(); } catch { next(new Error("Invalid webhook JSON")); } });
+  registerPaypalRoutes(app);
   // Configure body parser with larger size limit for file uploads
   app.use(express.json({ limit: "50mb" }));
   app.use(express.urlencoded({ limit: "50mb", extended: true }));
