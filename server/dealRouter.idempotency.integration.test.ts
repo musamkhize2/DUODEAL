@@ -331,6 +331,141 @@ describe.skipIf(!enabled)("isolated/staging integration: idempotency", () => {
     expect(joinEvents).toHaveLength(0);
   });
 
+  it("serializes an expiring deadline against an in-flight GroupBuy join", async () => {
+    const db = await getDb();
+    if (!db) throw new Error("Integration database is unavailable.");
+    const creator = appRouter.createCaller({ req: {} as never, res: {} as never, user });
+    const created = await creator.deal.groups.create({
+      title: "Expiry race integration test", description: "Disposable boundary fixture", category: "Other",
+      targetQuantity: 10, unitPrice: 10, currency: "USD", countryCode: "US", city: "Test City",
+      deliveryTerms: "Isolated test", additionalCharges: "None", cancellationTerms: "Test only",
+      postThresholdTerms: "No payment or fulfilment", commitmentDeadline: new Date(Date.now() + 86400000).toISOString(),
+      idempotencyKey: `expiry-race-group-${randomUUID()}`,
+    });
+    additionalGroupIds.push(created.groupId);
+
+    const [participantInsert] = await db.insert(users).values({
+      openId: `duodeal-expiry-race-${randomUUID()}`, name: "Expiry Race Participant",
+    });
+    const participantId = Number(participantInsert.insertId);
+    participantIds.push(participantId);
+    const [participant] = await db.select().from(users).where(eq(users.id, participantId)).limit(1);
+    if (!participant) throw new Error("Could not load expiry-race participant.");
+    const participantCaller = appRouter.createCaller({ req: {} as never, res: {} as never, user: participant });
+    const joinKey = `expiry-race-join-${randomUUID()}`;
+    const connection = await mysql.createConnection(process.env.DATABASE_URL!);
+    let transactionOpen = false;
+
+    try {
+      await connection.beginTransaction();
+      transactionOpen = true;
+      await connection.query("SELECT id FROM group_buys WHERE id = ? FOR UPDATE", [created.groupId]);
+
+      let joinSettled = false;
+      const joinOutcome = participantCaller.deal.groups.join({
+        groupId: created.groupId, quantity: 1, participation: "interest", idempotencyKey: joinKey,
+      }).then(
+        () => { joinSettled = true; return { ok: true as const }; },
+        error => { joinSettled = true; return { ok: false as const, error };
+      });
+      await new Promise(resolve => setTimeout(resolve, 100));
+      expect(joinSettled).toBe(false);
+
+      await connection.query("UPDATE group_buys SET commitment_deadline = ? WHERE id = ?", [new Date(Date.now() - 5000), created.groupId]);
+      await connection.commit();
+      transactionOpen = false;
+
+      const outcome = await joinOutcome;
+      expect(outcome.ok).toBe(false);
+      if (outcome.ok) throw new Error("Join unexpectedly succeeded after the deadline was moved past.");
+      expect(String(outcome.error)).toContain("no longer accepting participants");
+
+      const [group] = await db.select().from(groupBuys).where(eq(groupBuys.id, created.groupId)).limit(1);
+      const membership = await db.select({ id: groupBuyMembers.id }).from(groupBuyMembers)
+        .where(and(eq(groupBuyMembers.groupBuyId, created.groupId), eq(groupBuyMembers.userId, participantId)));
+      const events = await db.select({ id: groupBuyEvents.id }).from(groupBuyEvents)
+        .where(and(eq(groupBuyEvents.groupBuyId, created.groupId), eq(groupBuyEvents.actorUserId, participantId), eq(groupBuyEvents.correlationId, joinKey)));
+      const visibleGroup = (await creator.deal.groups.browse()).find(candidate => candidate.id === created.groupId);
+
+      expect(group.status).toBe("open");
+      expect(group.currentQuantity).toBe(0);
+      expect(visibleGroup?.status).toBe("expired");
+      expect(membership).toHaveLength(0);
+      expect(events).toHaveLength(0);
+    } finally {
+      if (transactionOpen) await connection.rollback();
+      await connection.end();
+    }
+  });
+
+  it("serializes pre-threshold withdrawal against a threshold commit and reconciles committed quantity", async () => {
+    const db = await getDb();
+    if (!db) throw new Error("Integration database is unavailable.");
+    const participantIdsForRace: number[] = [];
+    for (const label of ["A", "B"]) {
+      const [inserted] = await db.insert(users).values({
+        openId: `duodeal-withdraw-race-${label}-${randomUUID()}`, name: `Withdrawal Race ${label}`,
+      });
+      participantIdsForRace.push(Number(inserted.insertId));
+    }
+    participantIds.push(...participantIdsForRace);
+    const [participantA] = await db.select().from(users).where(eq(users.id, participantIdsForRace[0])).limit(1);
+    const [participantB] = await db.select().from(users).where(eq(users.id, participantIdsForRace[1])).limit(1);
+    if (!participantA || !participantB) throw new Error("Could not load withdrawal-race participants.");
+    const callerA = appRouter.createCaller({ req: {} as never, res: {} as never, user: participantA });
+    const callerB = appRouter.createCaller({ req: {} as never, res: {} as never, user: participantB });
+    const creator = appRouter.createCaller({ req: {} as never, res: {} as never, user });
+    const created = await creator.deal.groups.create({
+      title: "Withdrawal race integration test", description: "Disposable cancellation boundary fixture", category: "Other",
+      targetQuantity: 2, unitPrice: 10, currency: "USD", countryCode: "US", city: "Test City",
+      deliveryTerms: "Isolated test", additionalCharges: "None", cancellationTerms: "Test only",
+      postThresholdTerms: "No payment or fulfilment", commitmentDeadline: new Date(Date.now() + 86400000).toISOString(),
+      idempotencyKey: `withdraw-race-group-${randomUUID()}`,
+    });
+    additionalGroupIds.push(created.groupId);
+    await callerA.deal.groups.join({
+      groupId: created.groupId, quantity: 1, participation: "committed", thresholdTermsAccepted: true,
+      idempotencyKey: `withdraw-race-initial-${randomUUID()}`,
+    });
+
+    const [withdrawal, thresholdCommit] = await Promise.allSettled([
+      callerA.deal.groups.join({
+        groupId: created.groupId, quantity: 1, participation: "interest", idempotencyKey: `withdraw-race-cancel-${randomUUID()}`,
+      }),
+      callerB.deal.groups.join({
+        groupId: created.groupId, quantity: 1, participation: "committed", thresholdTermsAccepted: true,
+        idempotencyKey: `withdraw-race-commit-${randomUUID()}`,
+      }),
+    ]);
+    expect(thresholdCommit.status).toBe("fulfilled");
+
+    const [finalGroup] = await db.select().from(groupBuys).where(eq(groupBuys.id, created.groupId)).limit(1);
+    const finalMembers = await db.select().from(groupBuyMembers).where(eq(groupBuyMembers.groupBuyId, created.groupId));
+    const committedQuantity = finalMembers
+      .filter(member => member.participation === "committed")
+      .reduce((total, member) => total + member.quantity, 0);
+    const thresholdEvents = await db.select({ id: groupBuyEvents.id }).from(groupBuyEvents)
+      .where(and(eq(groupBuyEvents.groupBuyId, created.groupId), eq(groupBuyEvents.eventType, "threshold_reached_and_committed")));
+    const notices = await db.select({ userId: userNotifications.userId }).from(userNotifications)
+      .where(eq(userNotifications.groupBuyId, created.groupId));
+
+    expect(finalGroup.currentQuantity).toBe(committedQuantity);
+    expect(finalGroup.currentQuantity).toBe(withdrawal.status === "fulfilled" ? 1 : 2);
+    if (withdrawal.status === "fulfilled") {
+      expect(finalGroup.status).toBe("open");
+      expect(finalMembers.find(member => member.userId === participantA.id)?.participation).toBe("interest");
+      expect(finalMembers.find(member => member.userId === participantB.id)?.participation).toBe("committed");
+      expect(thresholdEvents).toHaveLength(0);
+      expect(notices).toHaveLength(0);
+    } else {
+      expect(String(withdrawal.reason)).toContain("no longer accepting participants");
+      expect(finalGroup.status).toBe("committed");
+      expect(finalMembers.filter(member => member.participation === "committed" && member.triggeredAt !== null)).toHaveLength(2);
+      expect(thresholdEvents).toHaveLength(1);
+      expect(notices.map(notice => notice.userId).sort()).toEqual([...participantIdsForRace].sort());
+    }
+  });
+
   it("rolls back threshold state, membership and inbox notices when notification insertion fails", async () => {
     const db = await getDb();
     if (!db) throw new Error("Integration database is unavailable.");
